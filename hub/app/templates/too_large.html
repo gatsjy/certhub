@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card w640">
+  <h1 class="bad">보낸 내용이 너무 크다</h1>
+  <p>이 화면에는 한 번에 <b>{{ limit_text }}</b>까지 보낼 수 있다. 요청을 처리하지 않았고 아무것도 저장하지 않았다.</p>
+  <p class="hint">인증서·개인키·체인·PFX 파일과 CSV 파일은 파일마다 {{ file_limit_text }}까지다. 다른 파일을 고르지 않았는지 확인한 뒤 다시 보낼 것.</p>
+  <p class="mb0"><button type="button" data-back>이전 화면으로</button> <a class="btn" href="/">첫 화면</a></p>
+</div>
+{% endblock %}

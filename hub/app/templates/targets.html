@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_tag, target_filters %}
+{% block content %}
+<h1>대상 서버</h1>
+
+{% if user.role != 'viewer' %}
+<div class="card">
+  <a class="btn primary" href="/targets/new">대상 추가</a>
+  <form method="post" action="/targets/import" enctype="multipart/form-data" class="inline ml20">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="file" name="csv" accept=".csv" required>
+    <button>CSV 가져오기</button>
+  </form>
+  <p class="hint">CSV 첫 줄(열 이름): <span class="mono">{{ csv_columns }}</span><br>
+  같은 이름이 있으면 수정하고, 없으면 추가한다. 한 줄이라도 틀리면 전체를 저장하지 않는다.
+  credential 열에는 접속 계정의 이름을 적는다.</p>
+  {% if policy is defined %}
+  <p class="hint">nginx·apache 대상의 규칙 (화면에서 추가할 때와 같다. 목록은 허브 서버 관리자가 .env 로 늘린다):<br>
+  cert_test_cmd 는 비우거나(유형 기본값) 아래 명령 가운데 하나를 글자 그대로 적는다.
+  {% for kind, cmds in policy.test_cmds.items() %}<br>{{ kind }}: <span class="mono">{{ cmds | join(' · ') }}</span>{% endfor %}<br>
+  cert_service 는 비우거나 아래 이름 (이름@인스턴스, 이름.service 도 된다).
+  {% for kind, names in policy.services.items() %}{{ kind }}: <span class="mono">{{ names | join(', ') }}</span>{{ ' / ' if not loop.last }}{% endfor %}<br>
+  cert_path, key_path 는 아래 폴더 안 (시스템 파일·폴더는 안 된다): <span class="mono">{{ policy.cert_dirs | join('  ') }}</span><br>
+  {{ policy.path_rules | join('. ') }}.</p>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if total %}
+{{ target_filters(filt, '/targets', types, stages, states, state_labels, sorts, with_enabled=true) }}
+{% if filt.active %}<p class="hint">{{ total }}대 중 {{ rows | length }}대</p>{% endif %}
+{% endif %}
+<table>
+  <tr><th>단계</th><th>이름</th><th>주소</th><th>유형</th><th>상태</th><th>접속 계정</th><th>설정</th><th>배포</th><th></th></tr>
+  {% for r in rows %}
+  {% set t = r.target %}
+  <tr>
+    <td>{{ t.stage }}</td>
+    <td><a href="/targets/{{ t.id }}">{{ t.name }}</a></td>
+    <td class="nowrap">{{ t.host }}:{{ t.port }}</td>
+    <td>{{ t.type }}</td>
+    <td>{{ status_tag(r.state) }}{% if r.version and r.state == 'old' %} <span class="hint">#{{ r.version }}</span>{% endif %}</td>
+    <td>{{ t.credential.name if t.credential else '-' }}</td>
+    <td>
+      {% set p = params_by_id.get(t.id, {}) if params_by_id is defined else {} %}
+      <span class="mono">
+      {% if t.type == 'iis' %}사이트: {{ p.iis_site }}{% if p.pfx_legacy %} (구형 PFX){% endif %}
+      {% else %}{{ p.cert_path }}<br>{{ p.key_path }}<br>검사: {{ p.cert_test_cmd }} · 서비스: {{ p.cert_service }}{% endif %}
+      </span>
+      {% set found = problems.get(t.id, []) if problems is defined else [] %}
+      {% if found %}
+      <br><span class="tag bad">규칙 위반 — 배포할 수 없다</span>
+      <ul class="warns">{% for reason in found %}<li>{{ reason }}</li>{% endfor %}</ul>
+      {% if t.enabled %}<span class="hint">고치기 어려우면 "배포 제외"로 바꾼다. 그러면 다른 대상은 배포된다.</span>{% endif %}
+      {% endif %}
+    </td>
+    <td>{{ '포함' if t.enabled else '제외' }}</td>
+    <td class="nowrap">
+      {% if user.role != 'viewer' %}
+      <a class="btn" href="/targets/{{ t.id }}/edit">수정</a>
+      <form method="post" action="/targets/{{ t.id }}/enabled" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="name" value="{{ t.name }}">
+        <input type="hidden" name="enabled" value="{{ '0' if t.enabled else '1' }}">
+        <input type="hidden" name="back_query" value="{{ filt.query }}">
+        <button>{{ '배포 제외' if t.enabled else '배포 포함' }}</button>
+      </form>
+      <form method="post" action="/targets/{{ t.id }}/delete" class="inline"
+            data-confirm="{{ t.name }} 을(를) 삭제한다.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="name" value="{{ t.name }}">
+        <input type="hidden" name="back_query" value="{{ filt.query }}">
+        <button class="danger">삭제</button>
+      </form>
+      {% endif %}
+    </td>
+  </tr>
+  {% else %}
+  {% if total %}
+  <tr><td colspan="9" class="muted">조건에 맞는 대상이 없다. <a href="/targets">거르기 지우기</a></td></tr>
+  {% else %}
+  <tr><td colspan="9" class="muted">등록된 대상이 없다.</td></tr>
+  {% endif %}
+  {% endfor %}
+</table>
+{% endblock %}

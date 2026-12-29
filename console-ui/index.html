@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 외부 주소로 나가는 요청을 브라우저가 막는다. 같은 폴더의 CSS, JS, 글꼴만 쓴다. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' file:; script-src 'self' file:; font-src 'self' file:; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="light">
+<title>인증서 인벤토리 - certhub.knuh</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="console.css">
+</head>
+<body>
+
+<!-- 아이콘: Lucide 모양, 24 격자, 선 굵기 1.5, 채우기 없음 -->
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7.5"/><path d="m21 21-4.6-4.6"/></symbol>
+  <symbol id="i-cmd" viewBox="0 0 24 24"><path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-cert" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M8 13h8M8 17h5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 6.5V12l3.5 2"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="2.5" y="3" width="19" height="7.5" rx="1.5"/><rect x="2.5" y="13.5" width="19" height="7.5" rx="1.5"/><path d="M6.5 6.75h.01M6.5 17.25h.01"/></symbol>
+  <symbol id="i-audit" viewBox="0 0 24 24"><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01M8 6h13M8 12h13M8 18h9"/></symbol>
+  <symbol id="i-ca" viewBox="0 0 24 24"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13.5" height="13.5" rx="2"/><path d="M4.5 16A2 2 0 0 1 2.5 14V4.5a2 2 0 0 1 2-2H14a2 2 0 0 1 2 2"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="3.5" width="18" height="17" rx="2"/><path d="M15 3.5v17M7 9.5h4M7 13.5h4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+  <symbol id="i-updown" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5M7 9l5-5 5 5"/></symbol>
+  <symbol id="i-prompt" viewBox="0 0 24 24"><path d="m8 5 7 7-7 7"/></symbol>
+</svg>
+
+<aside class="side" aria-label="사이드바">
+  <a class="brand" href="#certs" aria-label="certhub.knuh 홈">
+    <svg class="logo" width="22" height="22" viewBox="0 0 26 26" aria-hidden="true"><path d="M17.3 9.2a6 6 0 1 0 0 7.6" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/><circle cx="17.6" cy="13" r="1.6" fill="#fff"/></svg>
+    <span>certhub<i>.knuh</i></span>
+  </a>
+  <div class="env" id="env"></div>
+  <nav aria-label="주 메뉴"><ul id="nav"></ul></nav>
+  <div class="health" title="certhubd 상태 확인: 15초마다">
+    <span class="pulse" aria-hidden="true"></span>
+    <span class="health-t">데몬 정상</span>
+    <span class="health-c">확인 <time class="mono" id="beat"></time></span>
+  </div>
+</aside>
+
+<header class="bar">
+  <div class="crumb" id="crumb"></div>
+  <div class="search" role="search">
+    <svg class="i" width="14" height="14" aria-hidden="true"><use href="#i-search"/></svg>
+    <input id="q" type="text" inputmode="search" autocomplete="off" spellcheck="false" maxlength="120" placeholder="도메인, SAN, 시리얼, 서버" aria-label="인증서 검색" aria-keyshortcuts="Control+K Meta+K /" title="Ctrl+K 또는 ⌘K">
+    <kbd id="q-key" aria-hidden="true"><svg class="i" width="10" height="10"><use href="#i-cmd"/></svg>K</kbd>
+    <button id="q-clear" class="icon-btn" type="button" data-act="clear-search" aria-label="검색어 지우기" hidden><svg class="i" width="12" height="12" aria-hidden="true"><use href="#i-x"/></svg></button>
+  </div>
+  <button class="btn primary" type="button" data-act="new" data-k="new"><svg class="i" width="14" height="14" aria-hidden="true"><use href="#i-plus"/></svg><span>새 인증서 발급</span></button>
+</header>
+
+<main class="main" id="view" tabindex="-1"></main>
+
+<div class="scrim" id="scrim" aria-hidden="true"></div>
+<aside class="panel" id="panel" aria-label="상세 정보" tabindex="-1" inert></aside>
+
+<div class="toast" id="toast"></div>
+<p class="sr" id="say" role="status"></p>
+<p class="sr" id="count" role="status"></p>
+
+<noscript><p class="noscript">이 화면은 JavaScript가 필요합니다.</p></noscript>
+<script src="console.js"></script>
+</body>
+</html>

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>인증서 업로드</h1>
+<p class="muted">업로드하면 검증만 한다. 배포는 다음 화면에서 내용을 확인한 뒤 따로 시작한다.</p>
+<p class="hint">인증서·개인키·체인·PFX 파일은 파일마다 1MB까지다.</p>
+
+<form method="post" action="/certs/upload" enctype="multipart/form-data" autocomplete="off">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+
+  <div class="card">
+    <h2 class="mt0">방법 1: PEM 파일</h2>
+    <label for="cert">인증서 <span class="hint">서버 인증서만 있거나, 중간 인증서까지 포함된 fullchain 모두 가능</span></label>
+    <input type="file" id="cert" name="cert">
+    <label for="key">개인키</label>
+    <input type="file" id="key" name="key">
+    <label for="chain">중간 인증서 (체인) <span class="hint">인증서 파일에 이미 포함돼 있으면 생략</span></label>
+    <input type="file" id="chain" name="chain">
+  </div>
+
+  <div class="card">
+    <h2 class="mt0">방법 2: PFX 파일</h2>
+    <label for="pfx">PFX (.pfx, .p12) <span class="hint">이 파일을 선택하면 방법 1은 무시한다</span></label>
+    <input type="file" id="pfx" name="pfx">
+  </div>
+
+  <div class="card">
+    <label for="password" class="mt0">암호 <span class="hint">개인키 또는 PFX에 암호가 걸려 있을 때만</span></label>
+    <input type="password" id="password" name="password">
+  </div>
+
+  <button class="primary">업로드하고 검증</button>
+</form>
+
+<h2>검증 항목</h2>
+<p class="hint">거부하면 아무것도 저장하지 않는다. 경고는 저장한 뒤 버전 화면에 보인다.</p>
+<ul>
+  <li>개인키와 짝인 인증서가 있는지 (없으면 거부)</li>
+  <li>키 종류와 길이: RSA 2048비트 이상 또는 ECDSA (그 밖은 거부)</li>
+  <li>개인키와 짝인 인증서가 CA 인증서이거나 CA 로 쓰일 수 있으면 거부 (BasicConstraints CA:TRUE, X.509 v1, KeyUsage keyCertSign)</li>
+  <li>유효기간: 이미 만료됐거나 아직 시작되지 않았으면 거부, 7일도 남지 않았으면 경고</li>
+  <li>체인 순서와 서명: 발급자를 따라 정렬하고 서명이 이어지는지 확인 (틀리면 거부). 중간 인증서가 없거나, 체인에 속하지 않는 인증서가 있거나, 자체 서명이면 경고</li>
+  <li>이름: SAN 이 없거나 DNS 이름 칸에 IP 주소가 있으면 경고, CN 이 255자를 넘거나 CN·SAN 에 제어 문자가 있으면 거부</li>
+  <li>이전 인증서와 도메인 목록(SAN)이 같은지 (다르면 경고)</li>
+  <li>이미 올린 인증서와 같으면 거부 (같은 지문)</li>
+  <li>파일 크기 (파일마다 1MB), PFX·암호화된 개인키의 암호 반복 횟수와 파일 구조 (지나치게 크면 거부)</li>
+  <li>인증서가 대상 서버 이름(접속 이름)을 덮는지는 배포를 시작할 때 확인한다 (버전 화면에 경고가 보인다)</li>
+</ul>
+{% endblock %}

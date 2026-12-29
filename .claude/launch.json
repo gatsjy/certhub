@@ -1,0 +1,32 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "certhub-dev",
+      "runtimeExecutable": "hub/.venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "-X",
+        "utf8",
+        "hub/dev_server.py",
+        "8010"
+      ],
+      "port": 8010
+    },
+    {
+      "name": "console-ui",
+      "runtimeExecutable": "hub/.venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "-X",
+        "utf8",
+        "-m",
+        "http.server",
+        "8020",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "console-ui"
+      ],
+      "port": 8020
+    }
+  ]
+}

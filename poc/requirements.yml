@@ -1,0 +1,5 @@
+---
+collections:
+  - name: ansible.windows
+    # 시험한 버전으로 고정 (ansible-core 2.16, 2.21 모두 지원). 올릴 때는 다시 시험한다.
+    version: "3.9.2"

@@ -1,0 +1,99 @@
+---
+# Windows IIS용.
+# 필요 변수: iis_site
+# 선택 변수: pfx_legacy (Windows Server 2016 이하면 true)
+
+- name: 교체와 검증
+  block:
+    - name: PFX 암호 생성 (서버마다, 배포마다 새로)
+      ansible.builtin.set_fact:
+        pfx_password: "{{ lookup('ansible.builtin.password', '/dev/null length=32 chars=ascii_letters,digits') }}"
+      no_log: true
+
+    - name: 제어 노드에 임시 PFX 경로 확보
+      ansible.builtin.tempfile:
+        state: file
+        suffix: .pfx
+      delegate_to: localhost
+      register: local_pfx
+
+    - name: PFX 생성 (제어 노드)
+      ansible.builtin.command:
+        argv: >-
+          {{
+            ['openssl', 'pkcs12', '-export',
+             '-inkey', cert_key_file,
+             '-in', cert_fullchain_file,
+             '-out', local_pfx.path,
+             '-passout', 'env:PFX_PASS']
+            + (['-certpbe', 'PBE-SHA1-3DES', '-keypbe', 'PBE-SHA1-3DES', '-macalg', 'sha1']
+               if (pfx_legacy | default(false) | bool) else [])
+          }}
+      environment:
+        PFX_PASS: "{{ pfx_password }}"
+      delegate_to: localhost
+      changed_when: true
+      no_log: true
+
+    - name: PFX 전송
+      ansible.windows.win_copy:
+        src: "{{ local_pfx.path }}"
+        dest: "{{ remote_pfx_path }}"
+      no_log: true
+
+    - name: 인증서 저장소(LocalMachine\My)로 가져오기
+      ansible.windows.win_certificate_store:
+        path: "{{ remote_pfx_path }}"
+        file_type: pkcs12
+        password: "{{ pfx_password }}"
+        store_location: LocalMachine
+        store_name: My
+        key_storage: machine
+        key_exportable: false
+        state: present
+      no_log: true
+
+    - name: https 바인딩을 새 인증서로 교체
+      ansible.windows.win_powershell:
+        script: "{{ lookup('ansible.builtin.file', role_path + '/files/Set-IisHttpsCert.ps1') }}"
+        parameters:
+          SiteName: "{{ iis_site }}"
+          Thumbprint: "{{ hostvars['localhost']['cert_thumbprint'] }}"
+      register: bind_result
+
+    - name: 교체 전 바인딩 정보 출력
+      ansible.builtin.debug:
+        var: bind_result.result.previous
+
+    - name: 제공 인증서 검증
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/verify_served_cert.yml"
+
+  rescue:
+    - name: 이전 인증서로 바인딩 복구
+      ansible.windows.win_powershell:
+        script: "{{ lookup('ansible.builtin.file', role_path + '/files/Set-IisHttpsCert.ps1') }}"
+        parameters:
+          SiteName: "{{ iis_site }}"
+          Thumbprint: "{{ bind_result.result.previous[0].thumbprint }}"
+      when:
+        - bind_result is defined
+        - bind_result.result is defined
+        - bind_result.result.previous | length > 0
+        - bind_result.result.previous[0].thumbprint | length > 0
+
+    - name: 배포 실패 처리
+      ansible.builtin.fail:
+        msg: "{{ inventory_hostname }}: 배포 실패. 바인딩을 바꾼 뒤였다면 이전 인증서로 복구했다. 위 오류를 확인할 것."
+
+  always:
+    - name: 대상 서버의 임시 PFX 삭제
+      ansible.windows.win_file:
+        path: "{{ remote_pfx_path }}"
+        state: absent
+
+    - name: 제어 노드의 임시 PFX 삭제
+      ansible.builtin.file:
+        path: "{{ local_pfx.path }}"
+        state: absent
+      delegate_to: localhost
+      when: local_pfx is defined and local_pfx.path is defined

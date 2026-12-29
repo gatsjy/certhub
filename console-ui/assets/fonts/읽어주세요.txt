@@ -1,0 +1,8 @@
+이 폴더에 아래 두 파일을 넣으면 그 글꼴로 보입니다.
+
+  PretendardVariable.woff2       화면 글자
+  JetBrainsMono-Regular.woff2    도메인, 날짜, 키, 시리얼, 로그
+
+PC 에 두 글꼴이 설치돼 있으면 파일이 없어도 그 글꼴을 씁니다.
+둘 다 없으면 Windows 글꼴(Segoe UI, 맑은 고딕, Consolas)로 보입니다. 화면은 그대로 동작합니다.
+이때 브라우저 개발자 도구에 파일을 찾지 못했다는 줄이 두 개 남는데, 무시해도 됩니다.

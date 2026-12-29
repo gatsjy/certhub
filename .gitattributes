@@ -1,0 +1,4 @@
+# 리눅스 컨테이너와 대상 서버로 가는 파일은 어디서 받아도 LF
+* text=auto eol=lf
+*.png binary
+*.woff2 binary

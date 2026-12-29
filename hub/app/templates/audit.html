@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "_macros.html" import when %}
+{% block content %}
+<h1>감사 기록 <span class="hint">최근 500건</span></h1>
+<table>
+  <tr><th>시각</th><th>사용자</th><th>동작</th><th>내용</th></tr>
+  {% for e, shown_name in entries %}
+  <tr><td class="nowrap">{{ when(e.at) }}</td><td>{{ shown_name }}</td><td class="mono">{{ e.action }}</td><td>{{ e.detail }}</td></tr>
+  {% else %}
+  <tr><td colspan="4" class="muted">기록이 없다.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

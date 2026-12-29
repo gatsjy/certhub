@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_macros.html" import when, days_left, pager %}
+{% block content %}
+<h1>인증서 버전</h1>
+<p class="muted">허브에 올린 모든 인증서를 최신순으로 보인다. 가장 최근에 올린 것이 기준 인증서다. 한 쪽에 {{ page.size }}건.
+  {% if user.role != 'viewer' %}<a href="/certs/upload">인증서 업로드</a>{% endif %}</p>
+
+{{ pager(page, '/certs') }}
+<table>
+  <tr><th>버전</th><th>이름 (CN)</th><th>도메인 (SAN)</th><th>만료</th><th>올린 사람</th><th>올린 시각</th><th>제공 중인 서버</th></tr>
+  {% for v in versions %}
+  <tr>
+    <td class="nowrap"><a href="/certs/{{ v.id }}">#{{ v.id }}</a>{% if v.id == latest_id %} <span class="tag ok">기준</span>{% endif %}</td>
+    <td>{{ v.cn }}</td>
+    <td class="sans">{{ v.sans | join(', ') or '-' }}</td>
+    <td class="nowrap">{{ when(v.not_after) }} · {{ days_left(v.not_after, now) }}</td>
+    <td>{{ v.uploaded_by }}</td>
+    <td class="nowrap">{{ when(v.uploaded_at) }}</td>
+    <td>{{ serving.get(v.fp_sha256, 0) }}대</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="7" class="muted">아직 업로드한 인증서가 없다.</td></tr>
+  {% endfor %}
+</table>
+{% if page.pages > 1 %}{{ pager(page, '/certs') }}{% endif %}
+<p class="hint">제공 중인 서버: 마지막 점검에서 이 인증서를 제공한 대상 수다. 접속 오류인 대상은 세지 않는다.</p>
+{% endblock %}

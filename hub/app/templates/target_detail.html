@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_tag, when, days_left %}
+{% block content %}
+<h1>대상 서버: {{ target.name }} {{ status_tag(state) }}</h1>
+
+{% if user.role != 'viewer' %}
+<div class="card">
+  <a class="btn" href="/targets/{{ target.id }}/edit">수정</a>
+  <form method="post" action="/targets/{{ target.id }}/enabled" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="name" value="{{ target.name }}">
+    <input type="hidden" name="enabled" value="{{ '0' if target.enabled else '1' }}">
+    <input type="hidden" name="back" value="detail">
+    <button>{{ '배포 제외' if target.enabled else '배포 포함' }}</button>
+  </form>
+  <a class="ml20" href="/targets">대상 서버 목록</a>
+</div>
+{% endif %}
+
+<div class="row">
+<div class="card grow">
+  <h2 class="mt0">기본 정보</h2>
+  <table>
+    <tr><th>이름 (접속 이름)</th><td>{{ target.name }}</td></tr>
+    <tr><th>주소</th><td>{{ target.host }}:{{ target.port }}</td></tr>
+    <tr><th>유형</th><td>{{ target.type }}</td></tr>
+    <tr><th>단계</th><td>{{ target.stage }}</td></tr>
+    <tr><th>배포</th><td>{% if target.enabled %}포함{% else %}<span class="tag idle">배포 제외</span>{% endif %}</td></tr>
+    <tr><th>접속 계정</th><td>{{ target.credential.name if target.credential else '-' }}</td></tr>
+    <tr><th>설정</th><td class="mono">
+      {% set p = params or {} %}
+      {% if target.type == 'iis' %}사이트: {{ p.iis_site }}{% if p.pfx_legacy %} (구형 PFX){% endif %}
+      {% else %}인증서: {{ p.cert_path }}<br>개인키: {{ p.key_path }}<br>검사: {{ p.cert_test_cmd }} · 서비스: {{ p.cert_service }}{% endif %}
+    </td></tr>
+  </table>
+  {% if problems %}
+  <p class="note"><span class="tag bad">규칙 위반 — 배포할 수 없다</span></p>
+  <ul class="warns">{% for reason in problems %}<li>{{ reason }}</li>{% endfor %}</ul>
+  {% if target.enabled %}<p class="hint">고치기 어려우면 "배포 제외"로 바꾼다. 그러면 다른 대상은 배포된다.</p>{% endif %}
+  {% endif %}
+</div>
+
+<div class="card grow">
+  <h2 class="mt0">지금 상태 (마지막 점검)</h2>
+  <table>
+    <tr><th>상태</th><td>{{ status_tag(state) }}</td></tr>
+    <tr><th>제공 인증서</th><td>
+      {% if target.last_served_fp %}
+        {% if version %}<a href="/certs/{{ version }}">버전 #{{ version }}</a>{% if latest and version == latest.id %} (기준 인증서){% endif %}
+        {% else %}<span class="bad">모르는 인증서</span> <span class="hint">허브에 올린 어느 버전과도 다르다</span>{% endif %}
+      {% else %}-{% endif %}
+    </td></tr>
+    <tr><th>SHA-256 지문</th><td class="mono">{{ target.last_served_fp or '-' }}</td></tr>
+    <tr><th>만료</th><td>{% if target.last_served_not_after %}{{ when(target.last_served_not_after) }} · {{ days_left(target.last_served_not_after, now) }}{% else %}-{% endif %}</td></tr>
+    <tr><th>마지막 점검</th><td>{{ when(target.last_check_at) }}</td></tr>
+    {% if target.last_check_error %}<tr><th>접속 오류</th><td class="bad">{{ target.last_check_error }}</td></tr>{% endif %}
+  </table>
+  {% if target.last_check_error and target.last_served_fp %}<p class="hint">접속 오류라 위 인증서·만료는 마지막으로 본 값이다.</p>{% endif %}
+  {% if not target.last_check_at %}<p class="hint">아직 점검하지 않았다. 현황의 "지금 전체 점검" 또는 자동 점검 뒤에 보인다.</p>{% endif %}
+
+  <h2>기준 인증서와 이름</h2>
+  {% if latest %}
+    {% if covered %}
+    <p class="ok mb0">기준 인증서(<a href="/certs/{{ latest.id }}">버전 #{{ latest.id }}</a>)가 이 이름을 덮는다.</p>
+    {% else %}
+    <p class="bad mb0">기준 인증서(<a href="/certs/{{ latest.id }}">버전 #{{ latest.id }}</a>)가 이 이름({{ target.name }})을 덮지 않는다.
+      이 대상이 범위에 들어 있으면 배포 시작이 거부된다. 이름을 고치거나 배포 제외할 것.</p>
+    <p class="hint mb0">인증서 도메인: {{ latest.sans | join(', ') or latest.cn }}</p>
+    {% endif %}
+  {% else %}
+  <p class="muted mb0">아직 업로드한 인증서가 없다.</p>
+  {% endif %}
+</div>
+</div>
+
+<h2>열린 알림</h2>
+<p class="hint">알림은 이 대상의 기준 배포가 내보낸 인증서와 비교한다. 위 상태는 가장 최근 업로드와 비교한다.</p>
+<table>
+  <tr><th>종류</th><th>내용</th><th>처음 발견</th></tr>
+  {% for a in alerts %}
+  <tr><td class="nowrap">{{ kind_labels.get(a.kind, a.kind) }}</td><td>{{ a.message }}</td><td class="nowrap">{{ when(a.first_seen) }}</td></tr>
+  {% else %}
+  <tr><td colspan="3" class="muted">열린 알림이 없다.</td></tr>
+  {% endfor %}
+</table>
+
+<h2>배포 이력{% if history_total > history_max %} <span class="hint">최근 {{ history_max }}건 (전체 {{ history_total }}건)</span>{% endif %}</h2>
+<table>
+  <tr><th>배포</th><th>버전</th><th>상태</th><th>교체 전 지문</th><th>교체 후 지문</th><th>종료</th><th>기록</th></tr>
+  {% for r, version_id, has_log in history %}
+  <tr>
+    <td><a href="/deployments/{{ r.deployment_id }}">#{{ r.deployment_id }}</a></td>
+    <td><a href="/certs/{{ version_id }}">#{{ version_id }}</a></td>
+    <td>{{ status_tag(r.status) }}</td>
+    <td class="mono">{{ r.fp_before[:23] ~ '…' if r.fp_before else '-' }}</td>
+    <td class="mono">{{ r.fp_after[:23] ~ '…' if r.fp_after else '-' }}</td>
+    <td class="nowrap">{{ when(r.finished_at) }}</td>
+    <td>{% if has_log %}<a href="/deployments/{{ r.deployment_id }}/log/{{ r.id }}" target="_blank" rel="noopener">보기</a>{% else %}-{% endif %}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="7" class="muted">배포 이력이 없다.</td></tr>
+  {% endfor %}
+</table>
+{% if other_names %}
+<p class="hint">같은 번호에 이름이 다른 기록 {{ other_names }}건은 보이지 않는다 (이름을 바꾸기 전의 기록이거나, 지운 대상의 번호를 이 대상이 다시 받았다). 배포 기록 화면에서 볼 수 있다.</p>
+{% endif %}
+{% endblock %}

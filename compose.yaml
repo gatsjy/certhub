@@ -1,0 +1,123 @@
+# 인증서 배포 허브 (Docker Compose)
+#
+# 설치·운영 순서는 같은 폴더의 README.md 참고.
+# 설정 값은 같은 폴더의 .env 파일에서 읽는다 (.env.example 을 복사해서 만든다).
+# .env 에 적어도 아래에 나오지 않는 변수는 컨테이너로 넘어가지 않는다.
+# 이 파일은 고치지 않는다. 서버마다 다른 설정(extra_hosts 등)은 같은 폴더의
+# compose.override.yaml 에 둔다 (docker compose 가 자동으로 함께 읽는다. 반영은 docker compose up -d).
+# Docker 내부 대역은 README 3단계의 /etc/docker/daemon.json 으로 바꾼다.
+#
+# 데이터(DB, master.key)는 허브 서버의 /data/certhub 폴더에 둔다 (.env 의 CERTHUB_HOST_DATA_DIR).
+
+name: certhub
+
+services:
+  certhub:
+    # docker load 한 이미지만 쓴다. 허브 서버에는 소스가 없으므로 빌드하거나 내려받지 않는다.
+    image: certhub:${CERTHUB_IMAGE_TAG:?.env 에 CERTHUB_IMAGE_TAG 를 적을 것 - docker load 한 이미지의 태그}
+    pull_policy: never
+    restart: unless-stopped
+    # init 프로세스(tini): 배포 때 생기는 ansible·ssh 자식 프로세스를 거둔다. 종료 신호는 허브(python)에만 넘긴다.
+    # 플레이북은 따로 세션으로 돌아 신호를 받지 않으므로, 허브가 아래 stop_grace_period 안에서 묶음을 마치게 한다.
+    init: true
+    # 고정 이름. Windows 로그의 NTLM 워크스테이션 이름(CERTHUB)과
+    # 메일 서버에 보내는 이름(certhub.<CERTHUB_DOMAIN>, 비우면 컨테이너 IP)이 재생성해도 바뀌지 않게 한다.
+    hostname: certhub
+    domainname: ${CERTHUB_DOMAIN:-}
+    ports:
+      # 화면은 HTTP 다. 기본은 허브 서버 안에서만 열고 SSH 터널로 접속한다 (README "HTTPS 없음").
+      - "${CERTHUB_BIND:-127.0.0.1}:${CERTHUB_PORT:-8000}:8000"
+    environment:
+      # HTTPS 를 쓰지 않으므로 세션 쿠키를 HTTP 에서도 보낸다.
+      CERTHUB_SECURE_COOKIES: "0"
+      # 비밀 파일 위치 (아래 secrets 폴더 마운트)
+      CERTHUB_SSH_KEY_FILE: /run/certhub/secrets/ssh_key
+      # Ansible 기본 ssh 인자(-C 압축 포함)를 대신한다. -C 나 Compression=yes 를 넣지 않는다
+      # (OpenSSH 압축 경로의 알려진 결함을 피한다. 배포하는 파일이 작아 압축할 필요가 없다).
+      ANSIBLE_SSH_ARGS: >-
+        -o UserKnownHostsFile=/run/certhub/secrets/known_hosts
+        -o ControlMaster=auto -o ControlPersist=60s
+      # 허브는 대상 1대짜리 인벤토리로 실행하므로 다른 그룹이 없다는 경고, Python 경로 안내는 끈다.
+      ANSIBLE_HOST_PATTERN_MISMATCH: ignore
+      ANSIBLE_PYTHON_INTERPRETER: auto_silent
+      # 화면·점검·배포
+      CERTHUB_HUB_URL: ${CERTHUB_HUB_URL:-}
+      CERTHUB_EXECUTOR: ${CERTHUB_EXECUTOR:-ansible}
+      CERTHUB_SCAN_INTERVAL_MIN: ${CERTHUB_SCAN_INTERVAL_MIN:-1440}
+      CERTHUB_SCAN_INITIAL_DELAY: ${CERTHUB_SCAN_INITIAL_DELAY:-60}
+      # 한 묶음에 동시에 배포하는 대상 수. 1~20 이 아니면 허브가 시작하지 않는다 (아래 pids_limit 참고).
+      CERTHUB_BATCH_SIZE: ${CERTHUB_BATCH_SIZE:-5}
+      CERTHUB_RUN_TIMEOUT: ${CERTHUB_RUN_TIMEOUT:-600}
+      CERTHUB_VERIFY_TIMEOUT: ${CERTHUB_VERIFY_TIMEOUT:-5}
+      # 대상 입력 제한에 더하는 항목 (.env.example '대상 입력 제한'). 틀린 항목이 있으면 허브가 시작하지 않는다.
+      CERTHUB_EXTRA_TEST_CMDS: ${CERTHUB_EXTRA_TEST_CMDS:-}
+      CERTHUB_EXTRA_SERVICES: ${CERTHUB_EXTRA_SERVICES:-}
+      CERTHUB_EXTRA_CERT_DIRS: ${CERTHUB_EXTRA_CERT_DIRS:-}
+      # 멈출 때 돌던 배포 묶음을 기다리는 최대 시간(초). 아래 stop_grace_period 는 이 값 + 30초 이상
+      CERTHUB_SHUTDOWN_TIMEOUT: ${CERTHUB_SHUTDOWN_TIMEOUT:-45}
+      # 배포 시작·다시 배포 양식의 '단계마다 승인 받기' 기본값(1/0)과, 승인 대기가 이 시간보다 길면 여는 알림(0 이면 끔)
+      CERTHUB_STAGE_APPROVAL: ${CERTHUB_STAGE_APPROVAL:-1}
+      CERTHUB_HOLD_ALERT_HOURS: ${CERTHUB_HOLD_ALERT_HOURS:-24}
+      # Windows 대상 (WinRM)
+      CERTHUB_WINRM_TRANSPORT: ${CERTHUB_WINRM_TRANSPORT:-ntlm}
+      CERTHUB_WINRM_CERT_VALIDATION: ${CERTHUB_WINRM_CERT_VALIDATION:-validate}
+      # WinRM 리스너 인증서의 내부 루트 CA 파일 (중간 CA 가 있으면 이어 붙인 PEM). 기본 CA 목록을 대신한다.
+      # 셸 환경 변수와 섞이지 않게 전용 이름으로 받는다.
+      REQUESTS_CA_BUNDLE: ${CERTHUB_WINRM_CA_FILE:-}
+      # 알림 메일
+      CERTHUB_SMTP_HOST: ${CERTHUB_SMTP_HOST:-}
+      CERTHUB_SMTP_PORT: ${CERTHUB_SMTP_PORT:-25}
+      CERTHUB_SMTP_FROM: ${CERTHUB_SMTP_FROM:-}
+      CERTHUB_SMTP_TO: ${CERTHUB_SMTP_TO:-}
+      CERTHUB_SMTP_STARTTLS: ${CERTHUB_SMTP_STARTTLS:-0}
+      CERTHUB_SMTP_SSL: ${CERTHUB_SMTP_SSL:-0}
+      # 메일 서버 인증서를 검증할 내부 CA 파일 (secrets/ 아래). 정확히 ignore 일 때만 검증을 끈다
+      CERTHUB_SMTP_CA_FILE: ${CERTHUB_SMTP_CA_FILE:-}
+      CERTHUB_SMTP_CERT_VALIDATION: ${CERTHUB_SMTP_CERT_VALIDATION:-validate}
+      CERTHUB_SMTP_USER: ${CERTHUB_SMTP_USER:-}
+      CERTHUB_SMTP_PASSWORD: ${CERTHUB_SMTP_PASSWORD:-}
+      CERTHUB_WEBHOOK_URL: ${CERTHUB_WEBHOOK_URL:-}
+    volumes:
+      # DB, 암호화 키(master.key), 세션 키(session.key): 허브 서버의 데이터 폴더 (.env 의
+      # CERTHUB_HOST_DATA_DIR, 기본 /data/certhub). 처음 띄우기 전에 만들어 둔다 (README 3단계):
+      #   sudo install -d -m 700 -o 10001 -g 10001 /data/certhub
+      # 폴더가 없으면 시작하지 않는다 (빈 폴더로 새 DB·새 키를 만들지 않게). DB 와 master.key 는
+      # 따로 백업하고, session.key 는 백업하지 않는다 (README "백업과 복구"). 폴더를 통째로 복사하지 않는다.
+      - type: bind
+        source: ${CERTHUB_HOST_DATA_DIR:-/data/certhub}
+        target: /data
+        bind:
+          create_host_path: false
+      # SELinux 를 켠 Docker(docker info 의 SecurityOptions 에 name=selinux)에서는 이 폴더에 container_file_t
+      # 표시를 미리 붙인다 (README 3단계 "파일 놓기"). 이 방식(create_host_path: false)에서는 Compose 가 :z 표시를 하지 못한다.
+      # SSH 개인키(ssh_key), known_hosts, (선택) 내부 CA 파일. 읽기 전용. 이것도 따로 백업한다.
+      # z: SELinux 사용 서버(RHEL 계열)에서 컨테이너가 읽을 수 있게 표시. SELinux 가 없으면 무시된다.
+      - ./secrets:/run/certhub/secrets:ro,z
+    # 쓰기는 /data, 크기를 제한한 메모리 임시 공간만 허용한다.
+    read_only: true
+    tmpfs:
+      # 업로드 임시 파일, IIS 용 PFX 임시 파일
+      - /tmp:size=64m,mode=1777
+      # Ansible 작업 공간. 실행 계정(UID 10001) 소유로 만들어야 쓸 수 있다.
+      - /home/certhub/.ansible:size=128m,uid=10001,gid=10001,mode=0700
+    pids_limit: 512
+    # 메모리 제한은 일부러 두지 않는다. 배포 도중 한도에 걸려 강제 종료되면 대상이 반쯤 바뀐 채 남는다.
+    # 시험 값: 대기 약 80MB, 동시에 배포하는 1대마다 약 100MB 더 (5대 동시 최대 약 490MiB).
+    # 프로세스·스레드도 1대마다 약 10개 늘어난다 (5대 동시에 58개). 위 512개 한도에 닿지 않게 BATCH_SIZE 를 정한다.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # 멈출 때(stop·restart·up -d, live-restore 를 끈 Docker 의 서버 재부팅) 허브는 새 배포 묶음을 시작하지 않고 돌던
+    # 묶음을 CERTHUB_SHUTDOWN_TIMEOUT(45초)까지 기다린 뒤 기록하고 끝낸다. 그때까지 남은 플레이북은 허브가 강제로 끝내고
+    # 기록한다. 아래 시간이 지나도 허브가 끝나지 않으면 Docker 가 허브를 강제로 끝낸다 (기록하지 못한다).
+    # 기다리는 동안 stop 을 다시 해도 계속 기다린다. 기다리지 않으려면 docker compose kill -s SIGINT certhub.
+    # live-restore 가 켜져 있으면 재부팅은 기다리지 않고 끊는다: 재부팅 전에 docker compose stop 을 직접 하고,
+    # 재부팅 뒤 docker compose start (stop 한 컨테이너는 저절로 다시 뜨지 않는다).
+    # 서버 재부팅 때 systemd 가 Docker 를 기다리는 시간(기본 90초) 안에 끝나야 하므로 80초를 넘기지 않는다 (README 4단계).
+    stop_grace_period: 75s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"

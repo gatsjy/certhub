@@ -1,0 +1,36 @@
+# 빌드에 쓰는 것: hub/requirements.txt, hub/app/, poc/ 의 플레이북
+# 나머지는 빌드 컨텍스트에서 뺀다. 특히 비밀 파일과 데이터는 절대 넣지 않는다.
+# 패턴은 최상위 폴더 기준이다. 하위 폴더까지 빼려면 **/ 를 붙인다.
+
+# 비밀·설정·데이터
+.env
+.env.*
+**/*.env
+**/secrets/
+compose.override.yaml
+**/*.backup
+hub/data/
+hub/data-dev/
+**/*.key
+**/*.pem
+**/*.pfx
+**/*.p12
+poc/inventory.yml
+
+# 개발 환경
+.claude/
+hub/.venv/
+hub/tests/
+hub/dev_server.py
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+
+# 이미지 파일, 백업 묶음, 문서
+**/*.tar
+**/*.tar.gz
+**/*.tgz
+**/*.md
+
+# 반입용 설치 묶음 (이미지 tar 와 문서 사본)
+dist/

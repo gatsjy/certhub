@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_tag, when, pager %}
+{% block content %}
+<h1>배포 기록</h1>
+<p class="muted">모든 배포를 최신순으로 보인다. 한 쪽에 {{ page.size }}건.</p>
+
+{{ pager(page, '/deployments') }}
+<table>
+  <tr><th>배포</th><th>버전</th><th>상태</th><th>범위</th><th>집계</th><th>시작한 사람</th><th>시작</th><th>종료</th><th>재시도 원본</th></tr>
+  {% for d in deployments %}
+  {% set t = tallies.get(d.id, {}) %}
+  {% set left = t.get('pending', 0) + t.get('running', 0) %}
+  <tr>
+    <td><a href="/deployments/{{ d.id }}">#{{ d.id }}</a></td>
+    <td><a href="/certs/{{ d.version_id }}">#{{ d.version_id }}</a></td>
+    <td>{{ status_tag(d.status) }}</td>
+    <td class="scope-col">{{ scopes[d.id] }}</td>
+    <td class="nowrap">성공 {{ t.get('success', 0) }} · 실패 {{ t.get('failed', 0) }} · 건너뜀 {{ t.get('skipped', 0) }}{% if left %} · 남음 {{ left }}{% endif %}</td>
+    <td>{{ d.started_by }}</td>
+    <td>{{ when(d.started_at) }}</td>
+    <td>{{ when(d.finished_at) }}</td>
+    <td>{% if d.retry_of %}<a href="/deployments/{{ d.retry_of }}">#{{ d.retry_of }}</a> 재시도{% else %}-{% endif %}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="9" class="muted">배포 이력이 없다.</td></tr>
+  {% endfor %}
+</table>
+{% if page.pages > 1 %}{{ pager(page, '/deployments') }}{% endif %}
+{% endblock %}

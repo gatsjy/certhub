@@ -1,0 +1,31 @@
+---
+# 제어 노드에서 대상 서버에 TLS로 접속해, 실제로 제공되는 인증서가 새 인증서인지 확인한다.
+# 사용 변수: verify_host, verify_port, verify_sni
+
+- name: 제공 중인 인증서 지문 조회
+  ansible.builtin.shell: |
+    set -o pipefail
+    echo | openssl s_client -connect "$V_HOST:$V_PORT" -servername "$V_SNI" 2>/dev/null \
+      | openssl x509 -noout -fingerprint -sha256
+  args:
+    executable: /bin/bash
+  environment:
+    V_HOST: "{{ verify_host | default(ansible_host | default(inventory_hostname)) }}"
+    V_PORT: "{{ verify_port | default(443) }}"
+    V_SNI: "{{ verify_sni | default(inventory_hostname) }}"
+  delegate_to: localhost
+  become: false
+  register: served
+  changed_when: false
+  retries: 5
+  delay: 3
+  until: served.rc == 0
+
+- name: 새 인증서와 지문 비교
+  ansible.builtin.assert:
+    that:
+      - (served.stdout.split('=')[1] | upper) == hostvars['localhost']['cert_fingerprint']
+    fail_msg: >-
+      제공 중인 인증서가 새 인증서와 다르다.
+      제공={{ served.stdout }} 기대={{ hostvars['localhost']['cert_fingerprint'] }}
+    success_msg: "검증 통과: 새 인증서가 제공되고 있다"

@@ -1,0 +1,3 @@
+---
+remote_pfx_path: 'C:\Windows\Temp\cert-deploy-{{ inventory_hostname }}.pfx'
+pfx_legacy: false

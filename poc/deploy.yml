@@ -1,0 +1,100 @@
+---
+# 인증서 배포 PoC
+#
+# 실행 예:
+#   ansible-playbook -i inventory.yml deploy.yml \
+#     -e cert_fullchain_file=/secure/fullchain.pem \
+#     -e cert_key_file=/secure/privkey.pem
+#
+# 흐름: 사전 검사(제어 노드) -> Linux 웹서버 -> IIS
+# 각 서버는 한 대씩 처리하며, 한 대라도 실패하면 그 자리에서 멈춘다.
+
+- name: 사전 검사 (제어 노드)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 필수 변수 확인
+      ansible.builtin.assert:
+        that:
+          - cert_fullchain_file is defined
+          - cert_key_file is defined
+        fail_msg: "-e cert_fullchain_file=... -e cert_key_file=... 를 지정해야 한다"
+
+    - name: 입력 파일 존재 확인
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ cert_fullchain_file }}"
+        - "{{ cert_key_file }}"
+      register: input_files
+      failed_when: not input_files.stat.exists
+
+    - name: 유효기간 확인 (24시간 안에 만료되면 거부)
+      ansible.builtin.command:
+        argv: [openssl, x509, -in, "{{ cert_fullchain_file }}", -noout, -checkend, "86400"]
+      changed_when: false
+
+    - name: 개인키와 인증서가 짝인지 확인
+      ansible.builtin.shell: |
+        set -o pipefail
+        a=$(openssl x509 -in "$CERT" -noout -pubkey | openssl sha256)
+        b=$(openssl pkey -in "$KEY" -passin pass: -pubout | openssl sha256)
+        [ "$a" = "$b" ]
+      args:
+        executable: /bin/bash
+      environment:
+        CERT: "{{ cert_fullchain_file }}"
+        KEY: "{{ cert_key_file }}"
+      changed_when: false
+
+    - name: 체인에 포함된 인증서 수 확인
+      ansible.builtin.command:
+        argv: [grep, -c, "BEGIN CERTIFICATE", "{{ cert_fullchain_file }}"]
+      register: chain_count
+      changed_when: false
+
+    - name: 체인 누락 경고
+      ansible.builtin.debug:
+        msg: "경고: fullchain 파일에 인증서가 1개뿐이다. 중간 인증서가 빠졌을 수 있다."
+      when: chain_count.stdout | int < 2
+
+    - name: 새 인증서의 SHA-256 지문 계산
+      ansible.builtin.command:
+        argv: [openssl, x509, -in, "{{ cert_fullchain_file }}", -noout, -fingerprint, -sha256]
+      register: fp256
+      changed_when: false
+
+    - name: 새 인증서의 SHA-1 지문 계산 (Windows 지문)
+      ansible.builtin.command:
+        argv: [openssl, x509, -in, "{{ cert_fullchain_file }}", -noout, -fingerprint, -sha1]
+      register: fp1
+      changed_when: false
+
+    - name: 지문 저장
+      ansible.builtin.set_fact:
+        cert_fingerprint: "{{ fp256.stdout.split('=')[1] | upper }}"
+        cert_thumbprint: "{{ fp1.stdout.split('=')[1] | replace(':', '') | upper }}"
+
+    - name: 새 인증서 정보 출력
+      ansible.builtin.debug:
+        msg:
+          - "SHA-256: {{ cert_fingerprint }}"
+          - "Windows 지문: {{ cert_thumbprint }}"
+
+- name: Linux 웹서버 배포 (Nginx, Apache)
+  hosts: nginx:apache
+  become: true
+  gather_facts: false
+  serial: 1
+  max_fail_percentage: 0
+  roles:
+    - cert_pem
+
+- name: Windows IIS 배포
+  hosts: iis
+  gather_facts: false
+  serial: 1
+  max_fail_percentage: 0
+  roles:
+    - cert_iis

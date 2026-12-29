@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_tag, when, days_left, served_cert, target_filters %}
+{% block content %}
+<h1>현황</h1>
+
+{% for d, h in held %}
+<div class="card hold-card">
+  <h2 class="warn mt0">승인 대기 중인 배포: <a href="/deployments/{{ d.id }}">배포 #{{ d.id }}</a></h2>
+  <p class="mb0">{% if h.done is not none %}{{ h.done }}단계까지 끝났다. {% endif %}다음 {{ h.next }}단계(대상 {{ h.count }}대)는 승인을 기다린다 ({{ when(d.held_at) }}부터).
+    앞 단계 서버를 확인한 뒤 배포 화면에서 진행하거나 중단할 것. 그동안 새 배포는 시작할 수 없다.</p>
+</div>
+{% endfor %}
+
+{% if open_alerts %}
+<div class="card alert-card">
+  <h2 class="bad mt0">열린 알림 {{ open_alerts | length }}건</h2>
+  <table>
+    {% for a in open_alerts[:10] %}
+    <tr><th>{{ kind_labels.get(a.kind, a.kind) }}</th>
+      <td>{% if a.kind in target_alert_kinds and a.subject in target_ids %}<a href="/targets/{{ target_ids[a.subject] }}">{{ a.subject }}</a>{% else %}{{ a.subject }}{% endif %}</td>
+      <td>{{ a.message }}</td></tr>
+    {% endfor %}
+  </table>
+  <p class="mb0"><a href="/alerts">알림 전체 보기</a></p>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2 class="mt0">기준 인증서 (가장 최근 업로드)</h2>
+  {% if latest %}
+  <table>
+    <tr><th>버전</th><td><a href="/certs/{{ latest.id }}">#{{ latest.id }}</a> — {{ latest.cn }}</td></tr>
+    <tr><th>도메인</th><td>{{ latest.sans | join(', ') or '-' }}</td></tr>
+    <tr><th>만료</th><td>{{ when(latest.not_after) }} · {{ days_left(latest.not_after, now) }}</td></tr>
+    <tr><th>SHA-256 지문</th><td class="mono">{{ latest.fp_sha256 }}</td></tr>
+  </table>
+  {% else %}
+  <p class="muted">아직 업로드한 인증서가 없다. {% if user.role != 'viewer' %}<a href="/certs/upload">인증서 업로드</a>{% endif %}</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <div class="row">
+    <div class="stat"><a href="/status#targets"><span class="muted">전체 대상</span><b>{{ total }}</b></a></div>
+    <div class="stat"><a href="/status?state=match#targets"><span class="muted">일치</span><b class="ok">{{ counts.match }}</b></a></div>
+    <div class="stat"><a href="/status?state=old#targets"><span class="muted">이전 버전</span><b class="warn">{{ counts.old }}</b></a></div>
+    <div class="stat"><a href="/status?state=mismatch#targets"><span class="muted">불일치</span><b class="bad">{{ counts.mismatch }}</b></a></div>
+    <div class="stat"><a href="/status?state=error#targets"><span class="muted">접속 오류</span><b class="bad">{{ counts.error }}</b></a></div>
+    <div class="stat"><a href="/status?state=unknown#targets"><span class="muted">미점검</span><b>{{ counts.unknown }}</b></a></div>
+  </div>
+  <p class="hint mb0">일치: 기준 인증서를 제공한다. 이전 버전: 허브에 올린 예전 인증서를 제공한다. 불일치: 허브에 올린 적 없는 인증서를 제공한다.
+    접속 오류·미점검은 마지막 점검에서 확인하지 못했거나 아직 점검하지 않은 것이다. 숫자를 누르면 그 대상만 보인다.</p>
+  {% if user.role != 'viewer' and not shutting_down %}
+  <form method="post" action="/scan" class="mt12">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button>지금 전체 점검</button>
+    <span class="hint">모든 대상에 접속해 실제 제공 중인 인증서를 확인한다.
+      자동 점검: {{ scan_interval ~ '분마다' if scan_interval > 0 else '꺼짐' }}</span>
+  </form>
+  {% endif %}
+</div>
+
+<h2 id="targets">대상 서버</h2>
+{% if total %}
+{{ target_filters(filt, '/status', types, stages, states, state_labels, sorts, fragment='targets') }}
+{% if filt.active %}<p class="hint">{{ total }}대 중 {{ rows | length }}대</p>{% endif %}
+{% endif %}
+<table>
+  <tr><th>단계</th><th>이름</th><th>주소</th><th>유형</th><th>상태</th><th>제공 인증서</th><th>제공 인증서 만료</th><th>마지막 점검</th></tr>
+  {% for r in rows %}
+  {% set t = r.target %}
+  <tr>
+    <td>{{ t.stage }}</td>
+    <td><a href="/targets/{{ t.id }}">{{ t.name }}</a>{% if not t.enabled %} <span class="tag idle">배포 제외</span>{% endif %}</td>
+    <td class="nowrap">{{ t.host }}:{{ t.port }}</td>
+    <td>{{ t.type }}</td>
+    <td>{{ status_tag(r.state) }}{% if t.last_check_error %}<div class="hint">{{ t.last_check_error }}</div>{% endif %}</td>
+    <td>{{ served_cert(t, r.version) }}</td>
+    <td>{% if t.last_served_not_after %}{{ when(t.last_served_not_after) }} · {{ days_left(t.last_served_not_after, now) }}{% if t.last_check_error %}<div class="hint">마지막으로 본 값</div>{% endif %}{% else %}-{% endif %}</td>
+    <td>{{ when(t.last_check_at) }}</td>
+  </tr>
+  {% else %}
+  {% if total %}
+  <tr><td colspan="8" class="muted">조건에 맞는 대상이 없다. <a href="/status#targets">거르기 지우기</a></td></tr>
+  {% else %}
+  <tr><td colspan="8" class="muted">등록된 대상이 없다. <a href="/targets">대상 서버 등록</a></td></tr>
+  {% endif %}
+  {% endfor %}
+</table>
+
+<h2>최근 배포</h2>
+<table>
+  <tr><th>배포</th><th>버전</th><th>상태</th><th>범위</th><th>시작한 사람</th><th>시작</th><th>종료</th></tr>
+  {% for d in deployments %}
+  <tr>
+    <td><a href="/deployments/{{ d.id }}">#{{ d.id }}</a>{% if d.retry_of %} <span class="hint">(#{{ d.retry_of }} 재시도)</span>{% endif %}</td>
+    <td><a href="/certs/{{ d.version_id }}">#{{ d.version_id }}</a></td>
+    <td>{{ status_tag(d.status) }}</td>
+    <td>{{ scopes[d.id] }}</td>
+    <td>{{ d.started_by }}</td>
+    <td>{{ when(d.started_at) }}</td>
+    <td>{{ when(d.finished_at) }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="7" class="muted">배포 이력이 없다.</td></tr>
+  {% endfor %}
+</table>
+<p class="note"><a href="/deployments">배포 기록 전체 보기</a></p>
+
+<h2>인증서 버전</h2>
+<table>
+  <tr><th>버전</th><th>이름</th><th>만료</th><th>올린 사람</th><th>올린 시각</th></tr>
+  {% for v in versions %}
+  <tr>
+    <td><a href="/certs/{{ v.id }}">#{{ v.id }}</a></td>
+    <td>{{ v.cn }}</td>
+    <td>{{ when(v.not_after) }}</td>
+    <td>{{ v.uploaded_by }}</td>
+    <td>{{ when(v.uploaded_at) }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="5" class="muted">없음</td></tr>
+  {% endfor %}
+</table>
+<p class="note"><a href="/certs">인증서 버전 전체 보기</a></p>
+{% endblock %}

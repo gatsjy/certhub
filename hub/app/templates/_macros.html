@@ -1,0 +1,69 @@
+{% macro status_tag(status) -%}
+  {%- set labels = {
+    'running': ('진행 중', 'warn'), 'cancelling': ('중단 중', 'warn'), 'held': ('승인 대기', 'warn'),
+    'success': ('성공', 'ok'),
+    'failed': ('실패', 'bad'), 'cancelled': ('중단됨', 'idle'), 'interrupted': ('허브 종료로 멈춤', 'warn'),
+    'pending': ('대기', 'idle'),
+    'skipped': ('건너뜀', 'idle'), 'match': ('일치', 'ok'), 'old': ('이전 버전', 'warn'), 'mismatch': ('불일치', 'bad'),
+    'error': ('접속 오류', 'bad'), 'unknown': ('미점검', 'idle')
+  } -%}
+  {%- set label, cls = labels.get(status, (status, 'idle')) -%}
+  <span class="tag {{ cls }}">{{ label }}</span>
+{%- endmacro %}
+
+{% macro when(dt) -%}
+  {{ dt | kst }}
+{%- endmacro %}
+
+{% macro days_left(dt, now) -%}
+  {%- set days = (dt - now).days -%}
+  <span class="{{ 'bad' if days < 14 else ('warn' if days < 30 else 'ok') }}">{{ days }}일 남음</span>
+{%- endmacro %}
+
+{# 대상이 마지막 점검에서 제공한 인증서: 버전 링크 또는 '모르는 인증서', 지문 앞부분 (전체 지문은 title) #}
+{% macro served_cert(t, version) -%}
+  {%- if t.last_served_fp -%}
+    {%- if version -%}<a href="/certs/{{ version }}">버전 #{{ version }}</a>{%- else -%}<span class="bad">모르는 인증서</span>{%- endif %}
+    <span class="mono fp" title="{{ t.last_served_fp }}">{{ t.last_served_fp[:11] }}…</span>
+  {%- else -%}-{%- endif -%}
+{%- endmacro %}
+
+{# 목록의 쪽 이동. path 는 쪽 번호 앞의 주소 #}
+{% macro pager(page, path) -%}
+<p class="pager">
+  {% if page.has_prev %}<a href="{{ path }}?page={{ page.number - 1 }}">이전</a>{% else %}<span class="muted">이전</span>{% endif %}
+  <span>{{ page.number }} / {{ page.pages }}쪽 · 전체 {{ page.total }}건</span>
+  {% if page.has_next %}<a href="{{ path }}?page={{ page.number + 1 }}">다음</a>{% else %}<span class="muted">다음</span>{% endif %}
+</p>
+{%- endmacro %}
+
+{# 대상 거르기·정렬 양식 (GET, JS 없이). f: listing.TargetFilter #}
+{% macro target_filters(f, path, types, stages, states, state_labels, sorts, with_enabled=false, fragment='') -%}
+<form method="get" action="{{ path }}{{ '#' ~ fragment if fragment }}" class="filters">
+  <div><label for="f-q">이름·주소</label><input type="text" id="f-q" name="q" value="{{ f.q }}" maxlength="100"></div>
+  <div><label for="f-state">상태</label><select id="f-state" name="state">
+    <option value="">전체</option>
+    {% for s in states %}<option value="{{ s }}"{% if f.state == s %} selected{% endif %}>{{ state_labels[s] }}</option>{% endfor %}
+  </select></div>
+  <div><label for="f-type">유형</label><select id="f-type" name="type">
+    <option value="">전체</option>
+    {% for k in types %}<option value="{{ k }}"{% if f.type == k %} selected{% endif %}>{{ k }}</option>{% endfor %}
+  </select></div>
+  <div><label for="f-stage">단계</label><select id="f-stage" name="stage">
+    <option value="">전체</option>
+    {% for s in stages %}<option value="{{ s }}"{% if f.stage is not none and f.stage == s %} selected{% endif %}>{{ s }}</option>{% endfor %}
+    {% if f.stage is not none and f.stage not in stages %}<option value="{{ f.stage }}" selected>{{ f.stage }}</option>{% endif %}
+  </select></div>
+  {% if with_enabled %}
+  <div><label for="f-enabled">배포</label><select id="f-enabled" name="enabled">
+    <option value="">전체</option>
+    <option value="1"{% if f.enabled == '1' %} selected{% endif %}>포함</option>
+    <option value="0"{% if f.enabled == '0' %} selected{% endif %}>제외</option>
+  </select></div>
+  {% endif %}
+  <div><label for="f-sort">정렬</label><select id="f-sort" name="sort">
+    {% for value, label in sorts.items() %}<option value="{{ value }}"{% if f.sort == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select></div>
+  <div><button>거르기</button> <a href="{{ path }}{{ '#' ~ fragment if fragment }}">지우기</a></div>
+</form>
+{%- endmacro %}

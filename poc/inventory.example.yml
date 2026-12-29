@@ -1,0 +1,49 @@
+---
+# inventory.yml 로 복사한 뒤 실제 값으로 바꿔서 사용한다.
+# 암호는 이 파일에 적지 않는다. 실행할 때 -k (접속 암호), -K (sudo 암호)로 입력한다.
+all:
+  children:
+    nginx:
+      hosts:
+        web01.example.internal:
+          ansible_host: 10.0.0.11
+      vars:
+        ansible_user: certdeploy
+        cert_path: /etc/nginx/ssl/site.fullchain.pem
+        key_path: /etc/nginx/ssl/site.key
+        cert_service: nginx
+        cert_test_cmd: nginx -t
+
+    apache:
+      hosts:
+        web02.example.internal:
+          ansible_host: 10.0.0.12
+      vars:
+        ansible_user: certdeploy
+        cert_path: /etc/httpd/ssl/site.fullchain.pem
+        key_path: /etc/httpd/ssl/site.key
+        # RHEL 계열: httpd / Debian 계열: apache2
+        cert_service: httpd
+        cert_test_cmd: apachectl configtest
+
+    iis:
+      hosts:
+        win01.example.internal:
+          ansible_host: 10.0.0.21
+          iis_site: Default Web Site
+          # Windows Server 2016 이하면 true
+          pfx_legacy: false
+      vars:
+        ansible_user: certdeploy
+        ansible_connection: winrm
+        ansible_port: 5986
+        ansible_winrm_scheme: https
+        # AD 환경이면 kerberos 권장
+        ansible_winrm_transport: ntlm
+        # PoC 한정. 운영에서는 WinRM 서버 인증서를 검증해야 한다.
+        ansible_winrm_server_cert_validation: ignore
+
+# 서버별로 바꿀 수 있는 검증 변수 (생략하면 아래 기본값):
+#   verify_host: ansible_host 또는 호스트 이름
+#   verify_port: 443
+#   verify_sni:  호스트 이름 (인벤토리에 적은 이름)

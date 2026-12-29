@@ -1,0 +1,37 @@
+# 비밀 값과 데이터. 이 저장소는 공개이므로 절대 넣지 않는다.
+.env
+.env.*
+!.env.example
+secrets/
+compose.override.yaml
+*.backup
+*.key
+*.pem
+*.pfx
+*.p12
+*.db
+*.db-*
+*.sqlite*
+hub/data/
+hub/data-dev/
+poc/inventory.yml
+
+# 이미지 묶음
+dist/
+*.tar
+*.tar.gz
+*.tar.sha256
+*.tgz
+
+# 개발 환경
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.claude/settings.local.json
+
+# 콘솔 화면의 옛 디자인
+console-ui/previous-blue/
+
+# 글꼴 파일은 함께 배포하지 않는다 (hub/app/static/fonts/README.txt)
+hub/app/static/fonts/*.woff2

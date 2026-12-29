@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>certhub.knuh: 내부망 SSL 인증서 배포 허브</title>
+<meta name="description" content="새 SSL 인증서를 한 번 올리면 내부망의 nginx, Apache, IIS 서버에 단계별로 배포하고, 서버가 실제로 새 인증서를 내보내는지 확인합니다.">
+<meta name="theme-color" content="#FAFAFA">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="landing.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로</a>
+<header class="top">
+  <div class="wrap">
+    <a class="name" href="#main"><img src="icon.svg" width="22" height="22" alt="">certhub<span>.knuh</span></a>
+    <nav aria-label="페이지 안">
+      <a href="#deploy">배포 과정</a>
+      <a href="#servers">서버별 동작</a>
+      <a href="#check">점검</a>
+      <a href="#install">설치</a>
+      <a href="#limits">한계</a>
+    </nav>
+    <a class="btn" href="https://github.com/gatsjy/certhub">GitHub</a>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero wrap">
+    <h1>인증서는 한 번만 올립니다.</h1>
+    <p class="lead">새 인증서를 올리면 내부망의 nginx, Apache, IIS 서버에 단계별로 배포합니다. 서버마다 직접 접속해 새 인증서가 나오는지 확인하고, 아니면 이전 인증서로 되돌립니다.</p>
+    <p class="go"><a class="btn dark" href="#install">설치 방법</a><a class="btn" href="https://github.com/gatsjy/certhub">소스 보기</a></p>
+    <figure class="frame">
+      <img src="shots/targets.png" width="2560" height="1328" alt="배포 대상 화면. 서버 10대마다 유형, 상태, 지금 제공하는 인증서와 남은 날, 마지막 점검 시각이 표에 보인다.">
+    </figure>
+    <p class="cap">어느 서버가 아직 옛 인증서를 쓰는지 한 표에 보입니다. 시험 모드 화면이며 서버와 인증서는 예시입니다.</p>
+  </section>
+
+  <section id="deploy" class="wrap pair">
+    <div>
+      <h2>한 대 먼저, 확인하고, 나머지</h2>
+      <p>서버마다 단계 번호를 붙입니다. 배포는 낮은 단계부터 나가고, 한 단계가 끝나면 멈춰서 사람의 승인을 기다립니다.</p>
+      <ol class="steps">
+        <li><b>업로드</b><span>개인키와 짝이 맞는지, 유효기간, 체인 서명, 도메인을 먼저 검사합니다. PEM과 PFX를 받습니다.</span></li>
+        <li><b>0단계</b><span>시험 서버 한 대에만 배포합니다.</span></li>
+        <li class="wait"><b>승인 대기</b><span>시험 서버를 눈으로 확인하고 <q>다음 단계 진행</q>을 누릅니다. 중단하면 나머지 서버는 그대로입니다.</span></li>
+        <li><b>1단계부터</b><span>기본 5대씩 동시에 배포합니다. 전체, 새 인증서를 쓰지 않는 서버, 직접 고른 서버 가운데 범위를 정합니다.</span></li>
+      </ol>
+    </div>
+    <figure class="frame panel">
+      <img src="shots/held.png" width="800" height="1130" loading="lazy" alt="승인 대기 화면. 0단계가 끝났고 다음 1단계 2대를 진행할지 묻는다. 배포 중단과 다음 단계 진행 단추가 있다.">
+    </figure>
+  </section>
+
+  <section class="night">
+    <div class="wrap pair even">
+      <div>
+        <h2>한 대라도 실패하면 거기서 멈춥니다</h2>
+        <p>실패한 서버는 이전 인증서로 되돌리고, 아직 시작하지 않은 서버는 건드리지 않습니다. 원인을 고친 뒤 실패한 서버만 골라 다시 보냅니다.</p>
+        <p>서버마다 실행 기록이 남습니다. 개인키와 접속 암호는 기록에서 가립니다.</p>
+      </div>
+      <div class="term" role="img" aria-label="배포 기록 예시. 시험 서버는 성공, 1단계에서 groupware 서버가 실패해 남은 6대를 건너뛰었다.">
+        <p class="term-top"><span>배포 #2</span><span class="err">실패</span></p>
+        <p><i>INFO</i><span>test-web.example.internal 시작 (0단계)</span></p>
+        <p><i class="ok">OK</i><span>test-web.example.internal 새 인증서 확인 <em>sha256=</em>53746c06</span></p>
+        <p><i>INFO</i><span>groupware.example.internal 시작 (1단계)</span></p>
+        <p class="err"><i class="err">ERR</i><span>groupware.example.internal 실패. 제공 인증서를 확인하지 못함</span></p>
+        <p><i class="ok">OK</i><span>portal.example.internal 새 인증서 확인 <em>sha256=</em>53746c06</span></p>
+        <p><i class="warn">WARN</i><span>1단계 3대, 2단계 2대, 5단계 1대 건너뜀</span></p>
+        <p class="err"><i class="err">ERR</i><span>끝. 성공 2, 실패 1, 건너뜀 6</span></p>
+      </div>
+    </div>
+  </section>
+
+  <section id="servers" class="wrap">
+    <h2>서버에서 실제로 하는 일</h2>
+    <p class="intro">대상 서버에 따로 설치하는 프로그램은 없습니다. 허브가 SSH나 WinRM으로 접속해 Ansible 플레이북을 실행합니다. Linux 서버에는 Python 3.9 이상이 있어야 합니다.</p>
+    <div class="scroll" tabindex="0" role="region" aria-label="서버 유형별 동작">
+      <table>
+        <thead><tr><td></td><th scope="col">nginx, Apache</th><th scope="col">Windows IIS</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">접속</th><td>SSH 22번, sudo</td><td>WinRM HTTPS 5986번</td></tr>
+          <tr><th scope="row">교체</th><td>인증서와 개인키 파일을 바꿉니다. 기존 파일은 <code>.prev</code>로 남깁니다</td><td>PFX를 <code>LocalMachine\My</code>에 가져오고 사이트의 https 바인딩을 바꿉니다</td></tr>
+          <tr><th scope="row">설정 검사</th><td><code>nginx -t</code>, <code>apachectl configtest</code></td><td>없음</td></tr>
+          <tr><th scope="row">적용</th><td>서비스 reload</td><td>바인딩을 바꾸면 바로 적용</td></tr>
+          <tr><th scope="row">확인</th><td colspan="2">서버에 TLS로 접속해, 실제로 나오는 인증서의 SHA-256 지문을 새 인증서와 비교합니다</td></tr>
+          <tr><th scope="row">실패하면</th><td><code>.prev</code> 파일로 되돌리고 다시 reload</td><td>이전 인증서로 바인딩을 되돌립니다</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="check" class="wrap pair even">
+    <div>
+      <h2>배포가 끝나도 매일 접속해 봅니다</h2>
+      <p>허브가 하루에 한 번 모든 서버에 접속해 제공 중인 인증서를 확인합니다. 문제가 생기면 화면에 알림을 열고 메일이나 웹훅으로 보냅니다. 문제가 풀리면 알림은 저절로 닫힙니다.</p>
+    </div>
+    <dl class="facts">
+      <div><dt>만료 임박</dt><dd>30, 14, 7, 3, 1일 전과 만료됐을 때</dd></div>
+      <div><dt>배포한 인증서와 다름</dt><dd>누가 손으로 바꿨거나 reload가 빠졌을 때</dd></div>
+      <div><dt>접속 불가</dt><dd>TLS 접속이 되지 않을 때</dd></div>
+      <div><dt>승인 대기 오래됨</dt><dd>멈춘 배포가 24시간 넘게 기다릴 때</dd></div>
+    </dl>
+  </section>
+
+  <section class="wrap pair even">
+    <div>
+      <h2>개인키를 다루는 방식</h2>
+      <p>와일드카드 개인키 하나가 모든 내부 서비스를 대신할 수 있습니다. 그래서 허브는 키를 적게 꺼내고, 누가 무엇을 했는지 남깁니다.</p>
+    </div>
+    <dl class="facts">
+      <div><dt>저장</dt><dd>개인키와 접속 암호는 AES-256-GCM으로 암호화합니다. 암호화 키 파일은 DB와 따로 백업합니다</dd></div>
+      <div><dt>배포 중</dt><dd>평문 키는 메모리 파일시스템에만 잠깐 둡니다</dd></div>
+      <div><dt>역할</dt><dd>관리자, 운영자, 조회 전용. 로그인과 변경은 감사 로그에 남습니다</dd></div>
+      <div><dt>입력 제한</dt><dd>검사 명령, 서비스, 파일 경로는 허용 목록 안에서만 고릅니다</dd></div>
+    </dl>
+  </section>
+
+  <section id="install" class="wrap">
+    <h2>폐쇄망에 설치하기</h2>
+    <p class="intro">인터넷 되는 PC에서 이미지를 만들어 파일로 옮깁니다. 허브 서버는 인터넷에 접속하지 않습니다. Linux x86_64와 Docker Engine 28 이상이 필요합니다.</p>
+    <div class="code">
+      <h3>인터넷 되는 PC</h3>
+      <pre tabindex="0"><code>git clone https://github.com/gatsjy/certhub.git
+cd certhub
+docker build -f hub/Dockerfile -t certhub:2026.12.10 .
+docker save -o certhub-2026.12.10.tar certhub:2026.12.10
+sha256sum certhub-2026.12.10.tar &gt; certhub-2026.12.10.tar.sha256</code></pre>
+      <h3>허브 서버</h3>
+      <pre tabindex="0"><code>sudo install -d -m 700 -o "$USER" /appl/certhub
+sudo install -d -m 700 -o 10001 -g 10001 /data/certhub
+cd /appl/certhub    <span># tar, sha256, compose.yaml, .env.example 을 여기로 옮긴 뒤</span>
+sha256sum -c certhub-2026.12.10.tar.sha256
+docker load -i certhub-2026.12.10.tar
+cp .env.example .env &amp;&amp; chmod 600 .env    <span># CERTHUB_IMAGE_TAG=2026.12.10</span>
+<span># 여기서 secrets/ 에 대상 서버 접속 키를 준비한다 (README 3단계)</span>
+docker compose up -d
+docker compose exec certhub python -m app.cli create-user admin --role admin</code></pre>
+      <h3>관리자 PC</h3>
+      <pre tabindex="0"><code>ssh -N -L 8000:127.0.0.1:8000 &lt;계정&gt;@&lt;허브 서버&gt;
+<span># 창을 열어 둔 채 브라우저에서 http://certhub.localhost:8000</span></code></pre>
+    </div>
+    <p class="after">접속 키, WinRM 준비, 백업, 업그레이드는 <a href="https://github.com/gatsjy/certhub#readme">README</a>에 순서대로 있습니다. 서버에 접속하지 않고 화면만 보려면 <a href="https://github.com/gatsjy/certhub/tree/main/hub#readme">개발용 실행기</a>를 씁니다.</p>
+  </section>
+
+  <section id="limits" class="wrap">
+    <h2>쓰기 전에 알아 둘 것</h2>
+    <ul class="limits">
+      <li><b>인증서를 발급하지는 않습니다.</b> 발급받은 인증서 파일을 사람이 올립니다.</li>
+      <li><b>화면은 HTTP입니다.</b> 허브 서버 안에서만 열리고, 관리자 PC는 SSH 터널로 접속합니다. 포트를 네트워크에 바로 열면 암호와 개인키가 암호화되지 않은 채 지나갑니다.</li>
+      <li><b>Apache와 IIS는 실제 서버에서 확인하지 못했습니다.</b> nginx는 시험용 컨테이너에서 배포, 확인, 복구까지 시험했습니다. 처음에는 시험 서버 한 대로 시작하세요.</li>
+      <li><b>웹서버 설정 파일은 고치지 않습니다.</b> 설정이 이미 인증서 파일을 가리키고 있어야 하고, IIS는 https 바인딩이 있어야 합니다.</li>
+      <li><b>시간이 초과된 서버는 자동으로 되돌리지 못합니다.</b> 한 대가 제한 시간 10분을 넘기면 허브가 작업을 끊고 실패로 기록합니다. 그 서버는 직접 확인한 뒤 다시 배포합니다.</li>
+      <li><b>nginx, Apache, IIS만 됩니다.</b> Tomcat처럼 방식이 다른 서버에 직접 만든 스크립트를 쓰는 기능은 만드는 중입니다.</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="wrap">
+  <span>certhub.knuh</span>
+  <a href="https://github.com/gatsjy/certhub">github.com/gatsjy/certhub</a>
+</footer>
+</body>
+</html>

@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ '대상 수정: ' ~ target.name if target else '대상 추가' }}</h1>
+<form method="post" action="{{ '/targets/' ~ target.id ~ '/edit' if target else '/targets/new' }}" autocomplete="off">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if target %}
+  {# 화면을 연 뒤 대상이 지워지고 다른 대상이 같은 번호를 받았으면(SQLite) 저장을 거부한다 #}
+  <input type="hidden" name="orig_name" value="{{ target.name }}">
+  {% endif %}
+  {% if problems is defined and problems %}
+  <div class="card">
+    <span class="tag bad">규칙 위반 — 배포할 수 없다</span>
+    <ul class="warns">{% for reason in problems %}<li>{{ reason }}</li>{% endfor %}</ul>
+    <span class="hint">아래 값을 고쳐 저장하거나, 대상 목록에서 "배포 제외"로 바꾼다.</span>
+  </div>
+  {% endif %}
+  <div class="card">
+    <label for="name">이름 <span class="hint">브라우저가 접속하는 호스트 이름. 검증할 때 SNI로 쓴다. 예: app1.example.com</span></label>
+    <input type="text" id="name" name="name" value="{{ target.name if target else '' }}" required>
+    {% if target %}<p class="hint mb0">이름을 바꾸면 새 대상으로 본다. 지난 점검 결과는 지우고, 옛 이름의 배포 결과는 알림 기준이 아니다 (기준은 가장 최근의 전체 배포). 고른 서버 배포로 받은 인증서를 쓰는 대상이면 바꾼 뒤 '고른 서버만'으로 한 번 다시 보낼 것.</p>{% endif %}
+
+    <label for="host">주소 <span class="hint">허브가 접속할 IP 또는 호스트 이름. 비우면 이름을 쓴다.</span></label>
+    <input type="text" id="host" name="host" value="{{ target.host if target else '' }}">
+
+    <label for="port">HTTPS 포트</label>
+    <input type="number" id="port" name="port" min="1" max="65535" value="{{ target.port if target else 443 }}">
+
+    <label for="type">유형</label>
+    <select id="type" name="type">
+      {% for kind in ('nginx', 'apache', 'iis') %}
+      <option value="{{ kind }}" {{ 'selected' if target and target.type == kind }}>{{ kind }}</option>
+      {% endfor %}
+    </select>
+
+    <label for="stage">단계 <span class="hint">낮은 숫자부터 배포. 가장 낮은 단계는 한 대씩 시험 배포한다. 핵심 서비스는 높은 숫자로.</span></label>
+    <input type="number" id="stage" name="stage" min="0" max="99" value="{{ target.stage if target else 1 }}">
+
+    <label for="credential">접속 계정</label>
+    <select id="credential" name="credential">
+      <option value="">(없음 — 허브 기본 SSH 설정 사용)</option>
+      {% for c in creds %}
+      <option value="{{ c.name }}" {{ 'selected' if target and target.credential_id == c.id }}>{{ c.name }} ({{ c.kind }}, {{ c.username }})</option>
+      {% endfor %}
+    </select>
+
+    <label><input type="checkbox" name="enabled" {{ 'checked' if not target or target.enabled }}> 배포 대상에 포함</label>
+  </div>
+
+  <div class="card">
+    <h2 class="mt0">Nginx / Apache</h2>
+    <p class="hint">웹서버 설정이 이미 이 파일들을 가리키고 있어야 한다. 허브는 설정 파일을 고치지 않는다.</p>
+    <label for="cert_path">인증서 경로 (fullchain)</label>
+    <input type="text" id="cert_path" name="cert_path" value="{{ params.get('cert_path', '') }}" placeholder="/etc/nginx/ssl/site.fullchain.pem">
+    <label for="key_path">개인키 경로</label>
+    <input type="text" id="key_path" name="key_path" value="{{ params.get('key_path', '') }}" placeholder="/etc/nginx/ssl/site.key">
+    {% if policy is defined %}
+    <p class="hint">두 경로는 아래 폴더 안이어야 한다 (시스템 파일·폴더는 어디서도 안 된다):
+      <span class="mono">{{ policy.cert_dirs | join('  ') }}</span><br>
+      {{ policy.path_rules | join('. ') }}.<br>
+      다른 폴더는 허브 서버 관리자가 CERTHUB_EXTRA_CERT_DIRS 로 더한다.</p>
+    {% endif %}
+    <label for="cert_service">서비스 이름 <span class="hint">비우면 nginx 또는 httpd</span></label>
+    <input type="text" id="cert_service" name="cert_service" value="{{ params.get('cert_service', '') }}"{% if policy is defined %} list="service-names"{% endif %}>
+    {% if policy is defined %}
+    <datalist id="service-names">
+      {% for kind, names in policy.services.items() %}{% for service in names %}<option value="{{ service }}">{{ kind }}</option>{% endfor %}{% endfor %}
+    </datalist>
+    <p class="hint">허용: {% for kind, names in policy.services.items() %}{{ kind }}: <span class="mono">{{ names | join(', ') }}</span>{{ ' / ' if not loop.last }}{% endfor %}.
+      이름@인스턴스, 이름.service 도 된다. 다른 서비스는 허브 서버 관리자가 CERTHUB_EXTRA_SERVICES 로 더한다.</p>
+    {% endif %}
+    {% if policy is defined %}
+    <label for="cert_test_cmd">설정 검사 명령</label>
+    {% set chosen = current_cmd | default('') %}
+    {% set legacy = legacy_cmd | default('') %}
+    <select id="cert_test_cmd" name="cert_test_cmd">
+      <option value="">유형 기본값 (nginx: nginx -t / apache: apachectl configtest)</option>
+      {% if legacy %}
+      {# 지금 값을 골라 둔다. disabled 로 두면 보내지지 않아 저장할 때 조용히 기본값으로 바뀐다. #}
+      <optgroup label="지금 값 — 허용 목록에 없어 저장할 수 없다">
+        <option value="{{ legacy }}" selected>{{ legacy }}</option>
+      </optgroup>
+      {% endif %}
+      {% for kind, cmds in policy.test_cmds.items() %}
+      <optgroup label="{{ kind }}">
+        {% for cmd in cmds %}<option value="{{ cmd }}"{{ ' selected' if cmd == chosen and not legacy }}>{{ cmd }}</option>{% endfor %}
+      </optgroup>
+      {% endfor %}
+    </select>
+    <p class="hint">허용 목록의 명령만 고를 수 있다. 다른 명령은 허브 서버 관리자가 CERTHUB_EXTRA_TEST_CMDS 로 더한다.</p>
+    {% else %}
+    <label for="cert_test_cmd">설정 검사 명령 <span class="hint">비우면 nginx -t 또는 apachectl configtest</span></label>
+    <input type="text" id="cert_test_cmd" name="cert_test_cmd" value="{{ params.get('cert_test_cmd', '') }}">
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h2 class="mt0">IIS</h2>
+    <label for="iis_site">사이트 이름</label>
+    <input type="text" id="iis_site" name="iis_site" value="{{ params.get('iis_site', '') }}" placeholder="Default Web Site">
+    <label><input type="checkbox" name="pfx_legacy" {{ 'checked' if params.get('pfx_legacy') }}> Windows Server 2016 이하 (구형 PFX 암호화 사용)</label>
+  </div>
+
+  <button class="primary">저장</button>
+  <a class="btn" href="/targets">취소</a>
+</form>
+{% endblock %}
