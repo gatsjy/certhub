@@ -30,6 +30,7 @@
     <tr><th>설정</th><td class="mono">
       {% set p = params or {} %}
       {% if target.type == 'iis' %}사이트: {{ p.iis_site }}{% if p.pfx_legacy %} (구형 PFX){% endif %}
+      {% elif target.type == 'script' %}스크립트: {{ p.script }}{% for k, v in (p.get('values') or {}).items() if v %}<br>{{ k }}: {{ v }}{% endfor %}
       {% else %}인증서: {{ p.cert_path }}<br>개인키: {{ p.key_path }}<br>검사: {{ p.cert_test_cmd }} · 서비스: {{ p.cert_service }}{% endif %}
     </td></tr>
   </table>

@@ -7,10 +7,11 @@ UI 없이 Ansible만으로 Nginx, Apache, IIS 각 1대에 인증서를 교체·�
 ## 구성
 
 ```
-deploy.yml                      전체 흐름 (사전 검사 -> Linux -> IIS)
+deploy.yml                      전체 흐름 (사전 검사 -> Linux -> 스크립트 -> IIS)
 tasks/verify_served_cert.yml    TLS 접속으로 제공 인증서 지문 확인
 roles/cert_pem/                 Nginx, Apache 공용 (PEM 파일 교체 + reload)
 roles/cert_iis/                 IIS (PFX 가져오기 + 바인딩 교체)
+roles/cert_script/              배포 스크립트 (Tomcat 등. 허브가 부를 때만 쓴다. ../scripts/README.md)
 inventory.example.yml           인벤토리 예시
 requirements.yml                필요한 Ansible 컬렉션
 ```
@@ -132,4 +133,4 @@ Linux 대상의 복구 단계(플레이북이 실패할 때 돈다):
 - IIS에서 이전 인증서는 저장소에 남는다. 정리 작업은 아직 없다.
 - IIS: 사이트의 모든 https 바인딩을 바꾸고, 복구는 첫 바인딩의 이전 인증서(`LocalMachine\My` 에 있어야 함)로 모두 되돌린다. 허브 검증은 대상 이름 하나만 본다 → 한 사이트에 다른 인증서가 필요한 바인딩을 섞지 않는다 (위 "대상 서버 준비").
 - (PoC 단독 실행) 한 번에 한 대씩 처리한다 (`serial: 1`). 허브는 대상마다 플레이북을 따로 실행하므로 `serial` 과 상관없고, 묶음은 대상의 단계와 `CERTHUB_BATCH_SIZE` 로 정한다.
-- Tomcat, HAProxy는 아직 없다.
+- Tomcat, HAProxy 는 허브의 배포 스크립트(유형 `script`)로만 배포한다 ([../scripts/README.md](../scripts/README.md)). PoC 단독 실행용 인벤토리 예시는 없다.

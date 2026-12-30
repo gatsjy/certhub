@@ -98,12 +98,19 @@ def test_inventory_windows(settings):
 
 
 class _UnsafeLoader(yaml.SafeLoader):
-    """Ansible 처럼 !unsafe 를 읽는다 (시험용: 값과 표시를 함께 돌려준다)."""
+    """Ansible 처럼 !unsafe 를 읽는다 (시험용: 묶음을 ("unsafe", 값) 으로 돌려준다).
+
+    글자 하나에 붙은 !unsafe 는 거부한다: ansible-core 2.19 부터 그 값을 숫자나 참/거짓으로 바꿔 읽는다.
+    """
 
 
-_UnsafeLoader.add_constructor(
-    "!unsafe", lambda loader, node: ("unsafe", loader.construct_scalar(node))
-)
+def _read_unsafe(loader, node):
+    assert not isinstance(node, yaml.ScalarNode), node.value
+    read = loader.construct_mapping if isinstance(node, yaml.MappingNode) else loader.construct_sequence
+    return ("unsafe", read(node, deep=True))
+
+
+_UnsafeLoader.add_constructor("!unsafe", _read_unsafe)
 
 
 @pytest.mark.parametrize("kind, password_key", [("nginx", "ansible_become_password"),
@@ -118,12 +125,21 @@ def test_inventory_marks_credentials_unsafe(settings, kind, password_key):
     snap = {"name": "w1.x", "host": "10.0.0.1", "port": 443, "type": kind, "params": params}
     cred = {"username": "u{#4", "secret": "P{#w-Secret 9 '\"{{x}}"}  # 시험용 값
     text = deployer.inventory_yaml(settings, snap, cred)
-    assert f"{password_key}: !unsafe " in text and "ansible_user: !unsafe " in text
-    host = yaml.load(text, Loader=_UnsafeLoader)["all"]["children"][kind]["hosts"]["w1.x"]
-    assert host[password_key] == ("unsafe", cred["secret"])
-    assert host["ansible_user"] == ("unsafe", cred["username"])
-    assert host["ansible_host"] == ("unsafe", "10.0.0.1")  # DB 에서 온 다른 글자 값도 (아래 시험)
-    assert host["verify_port"] == 443
+    mark, host = yaml.load(text, Loader=_UnsafeLoader)["all"]["children"][kind]["hosts"]["w1.x"]
+    assert mark == "unsafe"
+    assert host[password_key] == cred["secret"] and host["ansible_user"] == cred["username"]
+    assert host["ansible_host"] == "10.0.0.1" and host["verify_port"] == 443
+
+
+@pytest.mark.parametrize("secret", ["0123", "12345678", "1_000", "12:30", "2026-12-30", "yes", "null", "~", "1.5", "=", " x "])
+@pytest.mark.parametrize("kind, password_key", [("nginx", "ansible_become_password"), ("iis", "ansible_password")])
+def test_inventory_keeps_number_like_passwords_as_text(settings, kind, password_key, secret):
+    params = ({"cert_path": "/a", "key_path": "/b", "cert_service": "nginx", "cert_test_cmd": "nginx -t"}
+              if kind == "nginx" else {"iis_site": secret})
+    snap = {"name": "w1.x", "host": "10.0.0.1", "port": 443, "type": kind, "params": params}
+    text = deployer.inventory_yaml(settings, snap, {"username": secret, "secret": secret})
+    _, host = yaml.load(text, Loader=_UnsafeLoader)["all"]["children"][kind]["hosts"]["w1.x"]
+    assert (host[password_key], host["ansible_user"], host.get("iis_site", secret)) == (secret,) * 3
 
 
 @pytest.mark.parametrize("kind", ["nginx", "iis"])
@@ -137,12 +153,11 @@ def test_inventory_marks_every_db_value_unsafe(settings, kind):
     snap = {"name": "w1.x", "host": evil, "port": 443, "type": kind, "params": params}
     text = deployer.inventory_yaml(settings, snap, None)
     inv = yaml.load(text, Loader=_UnsafeLoader)
-    host = inv["all"]["children"][kind]["hosts"]["w1.x"]
+    mark, host = inv["all"]["children"][kind]["hosts"]["w1.x"]
+    assert mark == "unsafe"
     keys = ("cert_path", "key_path", "cert_service", "cert_test_cmd") if kind == "nginx" else ("iis_site",)
     for key in ("ansible_host", *keys):
-        assert host[key] == ("unsafe", evil), key
-    plain = [k for k, v in host.items() if isinstance(v, str) and "{{" in v]
-    assert plain == []
+        assert host[key] == evil, key
     assert inv["all"]["hosts"]["localhost"]["ansible_python_interpreter"] == "{{ ansible_playbook_python }}"
 
 
@@ -203,7 +218,7 @@ def test_ansible_run_writes_unsafe_inventory(settings, tmp_path, monkeypatch, co
     assert _run_playbook(settings, tmp_path, {"username": "deploy", "secret": "S{#x"}) == (
         ok, "PLAY RECAP\n[WARNING]: x\n"
     )
-    assert "ansible_become_password: !unsafe 'S{#x'" in fake.inventory
+    assert "ansible_become_password: S{#x\n" in fake.inventory and "w1.x: !unsafe" in fake.inventory
     kwargs = fake.calls[0][1]
     assert kwargs["stdout"] == subprocess.PIPE and kwargs["stderr"] == subprocess.PIPE
     assert kwargs["start_new_session"] is deployer._POSIX

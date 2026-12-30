@@ -12,6 +12,9 @@
 목록은 허브 서버 관리자만 .env (CERTHUB_EXTRA_TEST_CMDS, CERTHUB_EXTRA_SERVICES,
 CERTHUB_EXTRA_CERT_DIRS) 로 늘린다. 그 사람은 이미 master.key 와 허브 서버를 쥐고 있다.
 DB 의 대상은 고치지 않는다. 읽을 때 지금 규칙으로 판단한다 (target_violations).
+
+방식이 다른 서버는 유형 script 를 쓴다: 허브 서버 관리자가 폴더에 넣어 둔 스크립트를 고르고, 스크립트가 선언한
+값만 그 범위 안에서 넣는다 (scripts.py). 시스템 파일·폴더(_NEVER_*)는 여기서도 안 된다.
 """
 from __future__ import annotations
 
@@ -21,15 +24,19 @@ import io
 import json
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 from types import MappingProxyType
 from typing import Iterator, Mapping
 
-TYPES = ("nginx", "apache", "iis")
+from . import scripts
+
+TYPES = ("nginx", "apache", "iis", "script")
 LINUX_TYPES = ("nginx", "apache")
 CSV_COLUMNS = (
     "name", "host", "port", "type", "stage", "credential",
     "cert_path", "key_path", "cert_service", "cert_test_cmd", "iis_site", "pfx_legacy",
+    "script", "script_params",
 )
 
 _HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.\-]{0,251}[A-Za-z0-9])?$")
@@ -150,11 +157,26 @@ class Policy:
     """화면 사용자가 고를 수 있는 값. 유형별 설정 검사 명령·서비스 이름과, 경로가 들어갈 폴더.
 
     cert_dirs 의 폴더는 '/' 로 끝난다. '/' 하나는 폴더 제한이 없다는 뜻이다 (시스템 파일·폴더는 그래도 안 된다).
+    scripts_dir 의 스크립트는 물을 때마다 새로 읽는다. pinned 가 있으면 폴더 대신 그것만 쓴다 (돌고 있는 배포).
     """
 
     test_cmds: Mapping[str, tuple[str, ...]]
     services: Mapping[str, tuple[str, ...]]
     cert_dirs: tuple[str, ...]
+    scripts_dir: Path | None = None
+    pinned: Mapping[str, scripts.Script] | None = None
+
+    def script(self, name) -> scripts.Script | None:
+        if self.pinned is not None:
+            return self.pinned.get(name)
+        return scripts.read(self.scripts_dir, name, forbidden=_never) if self.scripts_dir else None
+
+    def all_scripts(self) -> list[scripts.Script]:
+        return scripts.read_all(self.scripts_dir, forbidden=_never) if self.scripts_dir else []
+
+    def scripts_problem(self) -> str | None:
+        """스크립트 폴더를 읽을 수 없는 까닭."""
+        return scripts.folder_problem(self.scripts_dir) if self.scripts_dir else None
 
     @property
     def path_rules(self) -> tuple[str, ...]:
@@ -204,7 +226,9 @@ def _valid_cmd(cmd: str) -> bool:
     return bool(_BARE_NAME_RE.match(program)) and program not in (".", "..")
 
 
-def build_policy(extra_test_cmds: str = "", extra_services: str = "", extra_cert_dirs: str = "") -> Policy:
+def build_policy(
+    extra_test_cmds: str = "", extra_services: str = "", extra_cert_dirs: str = "", scripts_dir: Path | None = None
+) -> Policy:
     """기본 목록에 .env 항목을 더한다. 틀린 항목이 있으면 변수 이름과 항목을 담은 ValueError.
 
     항목은 ';' 로 나누고 빈 항목은 건너뛴다.
@@ -249,6 +273,7 @@ def build_policy(extra_test_cmds: str = "", extra_services: str = "", extra_cert
         test_cmds=MappingProxyType({k: tuple(v) for k, v in cmds.items()}),
         services=MappingProxyType({k: tuple(v) for k, v in services.items()}),
         cert_dirs=tuple(dirs),
+        scripts_dir=scripts_dir,
     )
 
 
@@ -256,8 +281,8 @@ DEFAULT_POLICY = build_policy()
 
 
 @functools.lru_cache(maxsize=16)
-def _cached_policy(extra_test_cmds: str, extra_services: str, extra_cert_dirs: str) -> Policy:
-    return build_policy(extra_test_cmds, extra_services, extra_cert_dirs)
+def _cached_policy(extra_test_cmds: str, extra_services: str, extra_cert_dirs: str, scripts_dir) -> Policy:
+    return build_policy(extra_test_cmds, extra_services, extra_cert_dirs, scripts_dir)
 
 
 def policy(settings) -> Policy:
@@ -266,7 +291,13 @@ def policy(settings) -> Policy:
         getattr(settings, "extra_test_cmds", "") or "",
         getattr(settings, "extra_services", "") or "",
         getattr(settings, "extra_cert_dirs", "") or "",
+        getattr(settings, "scripts_dir", None),
     )
+
+
+def pin(policy: Policy, contents: Mapping[str, str]) -> Policy:
+    """scripts_dir 대신 주어진 내용({파일 이름: 내용})만 쓰는 허용 규칙."""
+    return replace(policy, pinned={n: scripts.parse(n, text, forbidden=_never) for n, text in contents.items()})
 
 
 def _shown(value: str) -> str:
@@ -415,6 +446,102 @@ def _int(label: str, value: str, default: int, lo: int, hi: int) -> int:
     return number
 
 
+# ---------- 스크립트 유형 ----------
+
+def _usable_script(name, policy: Policy) -> scripts.Script:
+    if not name:
+        raise TargetError("스크립트: 고를 것")
+    script = policy.script(name)
+    if script is None:
+        where = "이 배포를 시작할 때 쓰기로 한 것이 아니다" if policy.pinned is not None else "허브 서버의 스크립트 폴더에 없다"
+        raise TargetError(f"스크립트: {where} ({_shown(str(name))})")
+    if script.problem:
+        raise TargetError(f"스크립트: {script.name} 을 쓸 수 없다. {script.problem}")
+    return script
+
+
+def _script_pairs(text: str) -> dict[str, str]:
+    """'이름=값;이름=값' 을 사전으로. 화면과 CSV 가 같은 꼴로 보낸다."""
+    pairs: dict[str, str] = {}
+    for entry in _entries(text):
+        name, sep, value = entry.partition("=")
+        name = name.strip()
+        if not sep:
+            raise TargetError(f"스크립트 값: '이름=값;이름=값' 꼴이어야 한다 ({_shown(entry)})")
+        if name in pairs:
+            raise TargetError(f"스크립트 값: {_shown(name)} 이 두 번 있다")
+        pairs[name] = value.strip()
+    return pairs
+
+
+def _script_value(param: scripts.Param, value) -> str:
+    if not isinstance(value, str):
+        raise TargetError(f"{param.label}: 형식이 잘못됐다")
+    try:
+        return scripts.check_value(param, value, forbidden=_never, secret_name=valid_secret_name)
+    except scripts.ScriptError as exc:
+        raise TargetError(str(exc)) from exc
+
+
+def valid_secret_name(value: str) -> bool:
+    """스크립트 암호(접속 계정)의 이름으로 쓸 수 있는가. ';' 와 '=' 는 script_params 를 나누는 글자라 안 된다."""
+    return len(value) <= 64 and value.isprintable() and not set(value) & {";", "="}
+
+
+def _clean_script(get, policy: Policy) -> dict:
+    script = _usable_script(get("script"), policy)
+    given = _script_pairs(get("script_params"))
+    unknown = [name for name in given if name not in {p.name for p in script.params}]
+    if unknown:
+        raise TargetError(f"스크립트 값: {script.name} 에 없는 이름이다 ({_shown(', '.join(unknown))})")
+    values = {p.name: _script_value(p, given.get(p.name, "")) for p in script.params}
+    return {"script": script.name, "values": values}
+
+
+def _script_violations(params: dict, policy: Policy) -> list[str]:
+    """저장된 값이 지금 스크립트의 머리말에 맞지 않는 까닭들. 머리말에서 없어진 값은 넘기지 않으므로 보지 않는다."""
+    try:
+        script = _usable_script(params.get("script"), policy)
+    except TargetError as exc:
+        return [str(exc)]
+    values = params.get("values")
+    if not isinstance(values, dict):
+        return ["스크립트 값: 형식이 잘못됐다"]
+    problems = []
+    for param in script.params:
+        try:
+            _script_value(param, values.get(param.name, ""))
+        except TargetError as exc:
+            problems.append(str(exc))
+    return problems
+
+
+def script_values(params: dict, script: scripts.Script) -> tuple[dict[str, str], dict[str, str]]:
+    """배포할 때 넘길 값과 암호 이름: ({값 이름: 값}, {값 이름: 접속 계정 이름}). 비운 값은 기본값으로 채운다."""
+    values = params.get("values") or {}
+    plain, secret = {}, {}
+    for param in script.params:
+        value = str(values.get(param.name) or "").strip() or param.default
+        (secret if param.kind == "secret" else plain)[param.name] = value
+    return plain, {name: value for name, value in secret.items() if value}
+
+
+def script_secrets(kind: str, params, policy: Policy) -> set[str]:
+    """이 대상이 쓰는 '스크립트 암호'(접속 계정)의 이름들. 스크립트를 읽을 수 없으면 값 전체를 후보로 본다 (지우지 못하게)."""
+    if kind != "script" or not isinstance(params, dict) or not isinstance(params.get("values"), dict):
+        return set()
+    script = policy.script(params.get("script"))
+    if script is None or script.problem:
+        return {str(v) for v in params["values"].values() if v}
+    return set(script_values(params, script)[1].values())
+
+
+def script_text(params) -> str:
+    """저장된 값을 'script_params' 칸의 글자로 (기존 양식이 다시 보여 준다)."""
+    values = params.get("values") if isinstance(params, dict) else None
+    return ";".join(f"{k}={v}" for k, v in values.items() if v) if isinstance(values, dict) else ""
+
+
 def clean(fields: dict[str, str], policy: Policy = DEFAULT_POLICY) -> dict:
     """검증된 값을 돌려준다: name, host, port, type, stage, credential, params.
 
@@ -442,6 +569,8 @@ def clean(fields: dict[str, str], policy: Policy = DEFAULT_POLICY) -> dict:
         params["cert_test_cmd"] = _check_cmd(
             kind, canonical_cmd(get("cert_test_cmd")) or _DEFAULTS[kind]["cert_test_cmd"], policy
         )
+    elif kind == "script":
+        params = _clean_script(get, policy)
     else:
         site = _no_template("IIS 사이트", get("iis_site"))
         if not site:
@@ -471,6 +600,8 @@ def violations(kind: str, params, policy: Policy = DEFAULT_POLICY) -> list[str]:
         return [f"유형: {', '.join(TYPES)} 중 하나여야 한다"]
     if not isinstance(params, dict):
         return ["대상 설정: 형식이 잘못됐다"]
+    if kind == "script":
+        return _script_violations(params, policy)
     if kind not in LINUX_TYPES:
         # IIS 사이트 이름은 인벤토리에 들어가 플레이북이 템플릿으로 쓴다 (화면 입력과 같은 _no_template)
         site = params.get("iis_site")

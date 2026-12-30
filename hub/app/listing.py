@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import urllib.parse
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -17,6 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import defer
 
 from . import status
+from . import targets as target_rules
 from .models import Alert, AuditLog, Deployment, DeploymentResult, Target, User
 from .targets import TYPES
 
@@ -43,6 +45,16 @@ ENABLED_LABELS = {"1": "포함", "0": "제외"}
 
 # 제목(subject)이 대상 이름인 알림 (monitor.evaluate). 나머지(기준 인증서 만료, 승인 대기)는 제목이 버전·배포다.
 TARGET_ALERT_KINDS = ("unreachable", "mismatch", "target-expiry")
+
+
+def script_use(sess, policy: target_rules.Policy) -> tuple[Counter, Counter]:
+    """유형이 script 인 대상이 쓰는 것: ({스크립트 파일 이름: 대상 수}, {스크립트 암호 이름: 대상 수})."""
+    scripts, secrets = Counter(), Counter()
+    for target in sess.scalars(select(Target).where(Target.type == "script")):
+        params = target_rules.stored_params(target)
+        scripts[str((params or {}).get("script") or "")] += 1
+        secrets.update(target_rules.script_secrets(target.type, params, policy))
+    return scripts, secrets
 
 
 def _one(params: Mapping, name: str) -> str:

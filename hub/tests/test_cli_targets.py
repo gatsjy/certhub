@@ -112,7 +112,7 @@ def test_broken_rows_are_reported_not_crashing(cli_env, capsys):
     assert _run() == 1
     lines = capsys.readouterr().out.splitlines()
     assert "  - 대상 설정: 형식이 잘못됐다" in lines
-    assert "  - 유형: nginx, apache, iis 중 하나여야 한다" in lines
+    assert "  - 유형: nginx, apache, iis, script 중 하나여야 한다" in lines
     assert "  - 인증서 경로: 형식이 잘못됐다" in lines
     # 줄바꿈·제어 문자는 글자로 찍는다 (한 사유는 한 줄, 터미널을 조작하지 않는다)
     assert "  - 서비스 이름: 허용 목록에 없는 서비스다 (nginx\\n\\x1b[2Jid). nginx 유형은 nginx (이름@인스턴스, " \

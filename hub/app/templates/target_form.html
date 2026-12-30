@@ -27,7 +27,7 @@
 
     <label for="type">유형</label>
     <select id="type" name="type">
-      {% for kind in ('nginx', 'apache', 'iis') %}
+      {% for kind in ('nginx', 'apache', 'iis', 'script') %}
       <option value="{{ kind }}" {{ 'selected' if target and target.type == kind }}>{{ kind }}</option>
       {% endfor %}
     </select>
@@ -98,6 +98,28 @@
     <label for="iis_site">사이트 이름</label>
     <input type="text" id="iis_site" name="iis_site" value="{{ params.get('iis_site', '') }}" placeholder="Default Web Site">
     <label><input type="checkbox" name="pfx_legacy" {{ 'checked' if params.get('pfx_legacy') }}> Windows Server 2016 이하 (구형 PFX 암호화 사용)</label>
+  </div>
+
+  <div class="card">
+    <h2 class="mt0">스크립트 (Tomcat 처럼 방식이 다른 Linux 서버)</h2>
+    {% if scripts_problem %}<div class="flash error">{{ scripts_problem }}</div>{% endif %}
+    <label for="script">스크립트 <span class="hint">허브 서버의 scripts 폴더에 있는 파일. 넣고 고치는 것은 허브 서버 관리자가 한다</span></label>
+    <select id="script" name="script">
+      <option value="">(고르기)</option>
+      {% set chosen_script = params.get('script', '') %}
+      {% if chosen_script and chosen_script not in (scripts | default([]) | map(attribute='name') | list) %}
+      <option value="{{ chosen_script }}" selected>{{ chosen_script }} ({{ '읽을 수 없음' if scripts_problem else '폴더에 없음' }})</option>
+      {% endif %}
+      {% for s in scripts | default([]) %}
+      <option value="{{ s.name }}"{{ ' selected' if s.name == chosen_script }}>{{ s.name }} — {{ s.problem or s.title }}</option>
+      {% endfor %}
+    </select>
+    <label for="script_params">넘길 값 <span class="hint">이름=값;이름=값</span></label>
+    <input type="text" id="script_params" name="script_params" value="{{ script_params | default('') }}">
+    {% for s in scripts | default([]) if s.params %}
+    <p class="hint"><span class="mono">{{ s.name }}</span>:
+      {% for p in s.params %}<br><span class="mono">{{ p.name }}</span> {{ p.label }}{% if p.dirs %} ({{ p.dirs | join(', ') }} 안){% elif p.values %} ({{ p.values | join(', ') }}){% elif p.kind == 'secret' %} (접속 계정에 넣어 둔 '스크립트 암호'의 이름){% endif %}{% if p.default %}, 비우면 {{ p.default }}{% elif p.optional %}, 비울 수 있음{% endif %}{% endfor %}</p>
+    {% endfor %}
   </div>
 
   <button class="primary">저장</button>

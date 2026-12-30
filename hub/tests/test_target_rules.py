@@ -503,7 +503,7 @@ def test_violations_check_only_present_keys():
     assert rules.labels(problems) == ["인증서 경로", "개인키 경로", "서비스 이름", "설정 검사 명령"]
     assert problems[-1] == "개인키 경로: 인증서 경로와 같을 수 없다"
     assert rules.violations("nginx", {"cert_test_cmd": 5}) == ["설정 검사 명령: 형식이 잘못됐다"]
-    assert rules.violations("tomcat", {}) == ["유형: nginx, apache, iis 중 하나여야 한다"]
+    assert rules.violations("tomcat", {}) == ["유형: nginx, apache, iis, script 중 하나여야 한다"]
     assert rules.violations("nginx", ["x"]) == ["대상 설정: 형식이 잘못됐다"]
     extra = rules.build_policy(**EXTRAS)
     assert rules.violations("apache", SOURCE_BUILD) != []
@@ -1044,7 +1044,7 @@ def test_inventory_uses_canonical_cmd(settings):
                        "cert_service": "nginx", "cert_test_cmd": " nginx \t  -t "}}
     host = deployer.build_inventory(settings, snap, None)["all"]["children"]["nginx"]["hosts"]["w1.x"]
     assert host["cert_test_cmd"] == "nginx -t"
-    assert "cert_test_cmd: !unsafe 'nginx -t'\n" in deployer.inventory_yaml(settings, snap, None)
+    assert "cert_test_cmd: nginx -t\n" in deployer.inventory_yaml(settings, snap, None)
 
 
 # ---------- 배포 기록 ----------

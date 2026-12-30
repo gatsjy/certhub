@@ -75,17 +75,17 @@ q { quotes: none; color: var(--ink); font-weight: 500; }
 .term .ok { color: #6EE7B7; } .term .warn { color: #FCD34D; } .term .err { color: #FCA5A5; }
 
 .scroll { margin-top: 32px; overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-table { width: 100%; min-width: 700px; border-collapse: collapse; font-size: 15px; line-height: 1.6; }
+table { width: 100%; min-width: 840px; border-collapse: collapse; font-size: 15px; line-height: 1.6; }
 th, td { padding: 14px 20px; text-align: left; vertical-align: top; }
 thead th, thead td { padding-block: 11px; background: var(--canvas); color: var(--ink-3); font-size: 13px; font-weight: 500; }
 tbody tr { border-top: 1px solid var(--line); }
-tbody th { width: 128px; color: var(--ink); font-weight: 600; }
-tbody td { width: 44%; }
+tbody th { width: 118px; white-space: nowrap; color: var(--ink); font-weight: 600; }
+tbody td { width: 33%; } tbody td:last-child { width: 25%; }
 
 .facts > div { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 20px; padding: 14px 0; border-top: 1px solid var(--line); }
 .facts > div:last-child { border-bottom: 1px solid var(--line); }
 dt { color: var(--ink); font-weight: 600; }
-.pair + .pair, #check { padding-top: 0; }
+.pair + .pair, #scripts, #check { padding-top: 0; }
 
 #install, #limits { border-top: 1px solid var(--line); }
 .code { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 16px 20px; margin-top: 32px; }

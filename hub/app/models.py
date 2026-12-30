@@ -37,9 +37,9 @@ class Credential(Base):
     __tablename__ = "credential"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(64), unique=True)
-    kind: Mapped[str] = mapped_column(String(16))  # ssh | winrm
+    kind: Mapped[str] = mapped_column(String(16))  # ssh | winrm | script (배포 스크립트에 넘기는 암호)
     username: Mapped[str] = mapped_column(String(128))
-    # ssh: sudo 암호(선택) / winrm: 접속 암호
+    # ssh: sudo 암호(선택) / winrm: 접속 암호 / script: 스크립트가 쓰는 암호 (username 은 빈 글자)
     secret_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
 
 
@@ -49,7 +49,7 @@ class Target(Base):
     name: Mapped[str] = mapped_column(String(253), unique=True)  # 접속 이름 = SNI
     host: Mapped[str] = mapped_column(String(253))
     port: Mapped[int] = mapped_column(Integer, default=443)
-    type: Mapped[str] = mapped_column(String(16))  # nginx | apache | iis
+    type: Mapped[str] = mapped_column(String(16))  # targets.TYPES 중 하나
     stage: Mapped[int] = mapped_column(Integer, default=1)  # 낮은 단계부터 배포
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     credential_id: Mapped[int | None] = mapped_column(ForeignKey("credential.id"), nullable=True)
@@ -137,6 +137,17 @@ class DeploymentResult(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     deployment: Mapped[Deployment] = relationship(back_populates="results")
+
+
+class DeploymentScript(Base):
+    """배포를 시작할 때의 스크립트 내용. 도는 사이 허브 서버에서 파일을 고쳐도 한 배포는 같은 내용으로 끝까지 돈다."""
+
+    __tablename__ = "deployment_script"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    deployment_id: Mapped[int] = mapped_column(ForeignKey("deployment.id"), index=True)
+    name: Mapped[str] = mapped_column(String(64))
+    sha256: Mapped[str] = mapped_column(String(64))
+    content: Mapped[str] = mapped_column(Text)
 
 
 class Alert(Base):

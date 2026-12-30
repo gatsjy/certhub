@@ -6,7 +6,7 @@
 #     -e cert_fullchain_file=/secure/fullchain.pem \
 #     -e cert_key_file=/secure/privkey.pem
 #
-# 흐름: 사전 검사(제어 노드) -> Linux 웹서버 -> IIS
+# 흐름: 사전 검사(제어 노드) -> Linux 웹서버 -> 스크립트로 배포하는 Linux 서버 -> IIS
 # 각 서버는 한 대씩 처리하며, 한 대라도 실패하면 그 자리에서 멈춘다.
 
 - name: 사전 검사 (제어 노드)
@@ -90,6 +90,15 @@
   max_fail_percentage: 0
   roles:
     - cert_pem
+
+- name: Linux 스크립트 배포 (Tomcat 따위)
+  hosts: script
+  become: true
+  gather_facts: false
+  serial: 1
+  max_fail_percentage: 0
+  roles:
+    - cert_script
 
 - name: Windows IIS 배포
   hosts: iis

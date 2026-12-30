@@ -1,21 +1,23 @@
 # 인증서 배포 허브 — Docker 운영
 
-웹 화면에 인증서를 올리면 등록된 서버(Linux nginx·apache, Windows IIS)에 단계별로 배포하고 검증한다.
+웹 화면에 인증서를 올리면 등록된 서버(Linux nginx·apache, Windows IIS, 스크립트로 Tomcat 같은 다른 Linux 서버)에 단계별로 배포하고 검증한다.
 
 | 파일·폴더 | 내용 |
 |---|---|
 | [docs/](docs/index.html) | 소개 페이지 (정적 HTML) |
 | [hub/](hub/README.md) | 허브 웹 앱: 기능, 사용 순서, 화면(서버별 상태), 환경 변수, 점검·알림 |
 | [poc/](poc/README.md) | 허브가 대상마다 실행하는 Ansible 플레이북. **대상 서버 쪽 준비**(배포 계정, sudo, WinRM)도 여기 |
+| [scripts/](scripts/README.md) | nginx·apache·IIS 와 방식이 다른 Linux 서버용 배포 스크립트. 예시 2개(Tomcat 키스토어, 인증서와 키를 합친 파일)와 만드는 법 |
 | `hub/Dockerfile`, `compose.yaml`, `.env.example` | Docker 운영 파일 (이 문서) |
 | [SSL-자동갱신-가이드.md](SSL-자동갱신-가이드.md), [인증서-배포-허브-설계.md](인증서-배포-허브-설계.md) | 조사 자료, 설계 |
 
 ## 구성
 
 - 컨테이너 1개 `certhub`: 웹 화면(HTTP 8000), 배포 실행(Ansible), 자동 점검
-- 허브의 상태는 세 곳에 있다. 무엇을 어떻게 백업하는지는 6단계
+- 허브의 상태는 네 곳에 있다. 무엇을 어떻게 백업하는지는 6단계
   - 허브 서버의 데이터 폴더 `/data/certhub` (컨테이너 `/data`, `.env` 의 `CERTHUB_HOST_DATA_DIR`): DB(백업), `master.key`(DB 와 따로 백업·보관), `session.key`(백업하지 않는다. 없으면 시작할 때 새로 만든다). 폴더를 통째로 복사·스냅샷하면 두 키가 DB 와 한 덩어리로 담기므로 6단계 방법으로 백업한다
   - 허브 서버의 `/appl/certhub/secrets/` 폴더 → 컨테이너 `/run/certhub/secrets` (읽기 전용): Linux 대상 접속 키, `known_hosts`, (선택) 내부 CA
+  - 허브 서버의 `/appl/certhub/scripts/` 폴더 → 컨테이너 `/run/certhub/scripts` (읽기 전용): 배포 스크립트. 고친 내용은 여기에만 있다
   - 허브 서버의 `/appl/certhub/.env`(설정, 메일 암호)와 (있으면) `compose.override.yaml`. `compose.yaml` 도 이 폴더에 둔다
 - 컨테이너 안 실행 계정은 UID 10001 (root 아님). 루트 파일시스템 읽기 전용, 추가 권한 없음, 프로세스 512개 제한
 - 임시 공간은 크기를 제한한 메모리 파일시스템: `/tmp` 64MB, Ansible 작업 공간 128MB. 배포 중 개인키 임시 파일은 `/dev/shm`
@@ -148,7 +150,7 @@ sha256sum certhub-2026.12.10.tar > certhub-2026.12.10.tar.sha256
 
 ### 파일 놓기
 
-허브 서버로 옮길 파일: `certhub-<태그>.tar`, `certhub-<태그>.tar.sha256`, `compose.yaml`, `.env.example`, `README.md`(이 문서. `compose.yaml`·`.env` 주석이 가리킨다). 소스 폴더는 필요 없다.
+허브 서버로 옮길 파일: `certhub-<태그>.tar`, `certhub-<태그>.tar.sha256`, `compose.yaml`, `.env.example`, `README.md`(이 문서. `compose.yaml`·`.env` 주석이 가리킨다), `scripts` 폴더(배포 스크립트). 나머지 소스 폴더는 필요 없다.
 
 ```bash
 sudo install -d -m 700 -o "$USER" /appl/certhub && cd /appl/certhub    # 위 파일을 여기에
@@ -167,6 +169,22 @@ vi .env         # CERTHUB_IMAGE_TAG=2026.12.10 (필수), 메일 서버 등
 - SELinux 표시: SELinux 가 Enforcing 이고 Docker 가 SELinux 를 쓰면(`docker info` 의 `SecurityOptions` 에 `name=selinux`) 컨테이너는 `container_file_t` 표시가 있는 폴더에만 쓸 수 있다. 표시가 없으면 소유자·권한이 맞아도 허브가 `unable to open database file` 로 시작하지 않는다. 위 주석의 명령으로 붙인다. `semanage` 는 `policycoreutils-python-utils` 패키지에 있다. 없으면 `sudo chcon -R -t container_file_t /data/certhub` 로 붙이되, 이 표시는 파일시스템 전체를 다시 표시(relabel)하면 지워진다. 확인: `ls -Zd /data/certhub` 에 `container_file_t`. `compose.yaml` 이 이 폴더를 "없으면 시작하지 않는" 방식으로 붙이므로 Compose 가 대신 표시하지 못한다 (`secrets/` 는 Compose 가 `:z` 로 표시한다).
 - `.env` 값에 `$` 나 "공백 + #" 이 있으면 작은따옴표로 감싼다 (`.env.example` 첫머리 참고). 감싸지 않으면 Compose가 값을 바꾼다.
 - 이 서버에만 필요한 설정(아래 `extra_hosts` 등)은 `compose.yaml` 을 고치지 말고 같은 폴더의 `compose.override.yaml` 에 둔다. Compose가 자동으로 함께 읽고, 업그레이드 때 `compose.yaml` 을 새 파일로 바꿔도 남는다. 고친 뒤에는 배포 중이 아닐 때 `docker compose up -d` 로 반영한다 (`docker compose restart` 로는 반영되지 않는다). Docker 내부 대역은 여기가 아니라 위 `daemon.json` 으로 바꾼다 (`compose.override.yaml` 로는 docker0 대역을 바꿀 수 없다).
+
+### 배포 스크립트 (`scripts/`)
+
+nginx·apache·IIS 대상만 있으면 할 일이 없다. Tomcat 이나 HAProxy 처럼 방식이 다른 Linux 서버가 있으면 `/appl/certhub/scripts/` 의 스크립트를 쓴다.
+
+```bash
+cd /appl/certhub
+sudo chown -R root:root scripts            # 이 폴더의 파일은 대상 서버에서 root 로 돈다. 관리자만 쓸 수 있게 한다
+sudo chmod 755 scripts && sudo chmod 644 scripts/*    # 컨테이너 실행 계정(UID 10001)은 읽기만 한다
+```
+
+- 넣기와 고치기는 이 폴더에서 한다 (`sudo vi scripts/tomcat-keystore.sh`). 저장하면 다음에 시작하는 배포부터 쓰고, 허브를 다시 켜지 않는다. 화면의 **배포 스크립트** 에서 내용, 고친 시각, 쓰는 대상을 보고, 머리말이 틀렸으면 까닭도 거기에 나온다. 화면에서는 고칠 수 없다.
+- 스크립트를 쓰는 순서: 필요한 암호(키스토어 암호 등)를 관리자가 **접속 계정** 에 종류 `스크립트 암호` 로 넣는다 → **배포 대상** 에서 유형 `스크립트` 를 고르고 값을 넣는다 → 시험 서버 한 대만 골라 배포한다.
+- 대상 쪽 준비(배포 계정, sudo, 호스트 키)는 nginx·apache 와 같다. 만드는 법과 스크립트가 지킬 것은 [scripts/README.md](scripts/README.md).
+- SELinux 를 켠 Docker 이면(`docker info --format '{{.SecurityOptions}}'` 에 `name=selinux`) 다른 곳에서 만든 파일을 `mv` 로 옮기지 않는다. 옛 라벨이 따라와 컨테이너가 읽지 못하고, 화면에는 `읽을 수 없다` 로 나온다. `sudo cp 새파일.sh scripts/` 로 넣고 위 권한을 준다 (`cp -a` 는 옛 라벨을 함께 옮긴다). 이미 옮겼으면 `sudo chcon -t container_file_t scripts/*`.
+- 폴더가 없이 띄우면 Docker 가 빈 폴더를 만들고 화면의 스크립트 목록이 비어 있다. 그때는 파일을 넣고 위 권한을 준다.
 
 ### Linux 대상 접속 준비 (`secrets/`)
 
@@ -250,6 +268,7 @@ SSH 터널을 연 뒤 브라우저에서 `http://certhub.localhost:8000` (열리
 역할: **operator 는 대상의 주소·접속 계정을 정하고, 설정 검사 명령·서비스·인증서 경로를 허용 목록 안에서 골라 배포를 시작할 수 있다.** 그래서 operator 권한은 다음과 같다.
 
 - Linux 대상(nginx·apache)의 설정 검사 명령과 서비스는 허용 목록에 있는 것만, 인증서·개인키 경로는 허용 폴더 안에서 경로 규칙(파일 이름 끝, 설정 폴더·시스템 CA 자리 금지)을 지킬 때만 저장된다. 화면, CSV 가져오기, 배포 시작 때 같은 규칙으로 검사한다. 목록과 폴더는 허브 서버 관리자만 `.env` 로 늘린다 (`.env.example` "대상 입력 제한").
+- 스크립트 대상은 허브 서버 관리자가 `scripts/` 에 넣은 스크립트 가운데서만 고르고, 값은 스크립트가 적어 둔 폴더·목록 안에서만 넣는다. 스크립트 내용은 operator 도 볼 수 있으므로 암호를 적지 않는다. 스크립트 암호는 이름만 고르고 값은 볼 수 없다.
 - 그래도 operator 는 올린 아무 인증서나 모든 대상에 배포할 수 있고, Linux 대상의 주소를 `known_hosts` 에 있는 아무 서버로 바꿀 수 있으며, 허용 폴더 안의 웹서버 파일(같은 폴더의 다른 인증서·개인키 등)을 root 로 덮어쓰고 허용된 서비스를 reload 할 수 있다.
 - IIS 대상을 만들거나 주소를 바꿔 배포하면, 허브는 저장된 Windows 계정으로 그 주소에 NTLM 인증을 하고(그 응답은 암호 대입·중계 공격에 쓰일 수 있다) PFX(개인키)와 그 암호를 보낸다. 이를 막는 것은 WinRM 리스너 인증서 검증뿐이다. `CERTHUB_WINRM_CA_FILE` 을 비우면 공인 CA 가 발급한 인증서는 모두 통과한다 (와일드카드가 공인 CA 발급이면, 배포한 와일드카드로도 통과한다).
 - viewer 는 대상 추가·수정 화면을 열 수 없다 (`권한이 없다.`, 403). 그 화면이 모든 접속 계정의 이름과 계정을 보여 주기 때문이다.
@@ -263,6 +282,7 @@ SSH 터널을 연 뒤 브라우저에서 `http://certhub.localhost:8000` (열리
 | 상태 | `docker compose ps` |
 | 로그 | `docker compose logs -f --tail 100` (10MB × 5개까지 보관) |
 | 설정 변경 반영 | `.env`·`compose.override.yaml` 수정 후, 배포 중이 아닐 때 `docker compose up -d` (컨테이너를 새로 만든다. `restart` 로는 반영되지 않는다) |
+| 배포 스크립트 넣기·고치기 | `sudo vi scripts/<이름>.sh` (다시 켤 필요 없다. 3단계 "배포 스크립트") |
 | 재시작 | 배포 중이 아닐 때 `docker compose restart` (배포 중이면 아래 "허브를 멈출 때") |
 | 사용자 추가 | `docker compose exec certhub python -m app.cli create-user <이름> --role operator` |
 | 사용자 목록 (역할, 사용 중지 여부) | `docker compose exec certhub python -m app.cli list-users` |
@@ -348,7 +368,7 @@ rm -f "$t"
 
 ## 5. 업그레이드와 되돌리기
 
-새 이미지와 함께 받은 `compose.yaml`, `.env.example`, `README.md` 도 가져온다. 새 버전이 Compose 설정이나 운영 절차를 바꿨을 수 있다. **`compose.yaml` 은 늘 새 것으로 바꾼다** (새 설정 변수는 `compose.yaml` 이 넘겨야 컨테이너에 들어간다).
+새 이미지와 함께 받은 `compose.yaml`, `.env.example`, `README.md`, `scripts/` 폴더도 가져온다. 새 버전이 Compose 설정이나 운영 절차를 바꿨을 수 있다. **`compose.yaml` 은 늘 새 것으로 바꾼다** (새 설정 변수는 `compose.yaml` 이 넘겨야 컨테이너에 들어간다).
 
 ```bash
 cd /appl/certhub
@@ -358,11 +378,14 @@ docker load -i certhub-2027.01.15.tar
 CERTHUB_IMAGE_TAG=2027.01.15 docker compose run --rm -T certhub python -m app.cli check-key --key-file /data/master.key < /dev/null
 cp compose.yaml compose.yaml.2026.12.10 && cp .env .env.2026.12.10      # 되돌리기용
 cp /반입경로/compose.yaml compose.yaml
+# 스크립트 폴더: 없으면 새로 넣는다 (먼저 하지 않으면 Docker 가 빈 폴더를 만든다). 있으면 다른 점만 보인다. 직접 고친
+# 스크립트를 덮어쓰지 않게, 새로 생기거나 필요한 파일만 골라 옮긴다 (3단계 "배포 스크립트"의 권한)
+if [ -d scripts ]; then diff -r scripts /반입경로/scripts; else sudo cp -r /반입경로/scripts scripts && sudo chown -R root:root scripts && sudo chmod 755 scripts && sudo chmod 644 scripts/*; fi
 #   /반입경로/.env.example 에 새로 생긴 변수가 있으면 .env 에 추가
 vi .env                      # CERTHUB_IMAGE_TAG=2027.01.15
 # 새 이미지로 대상 규칙을 미리 확인한다 (DB 는 읽기만 한다). 끝 코드 0 이면 넘어가고, 1 이면 아래 "대상 규칙", 2 면 찍힌 .env 항목이나 DB 문제를 고친다
 docker compose run --rm -T certhub python -m app.cli check-targets < /dev/null; echo "끝 코드 $?"
-docker compose up -d         # 새 이미지로 바꿔 띄운다. 데이터 폴더(/data/certhub), secrets/, compose.override.yaml 은 그대로
+docker compose up -d         # 새 이미지로 바꿔 띄운다. 데이터 폴더(/data/certhub), secrets/, scripts/, compose.override.yaml 은 그대로
 docker compose ps            # (healthy) 확인. Restarting 이면 7단계 [중지] 행
 docker compose logs certhub | grep -E 'master.key|설정:|알림 경로'
 ```
@@ -413,6 +436,7 @@ sudo cp -a /opt/certhub/. /appl/certhub/             # .env, secrets/, compose.o
 sudo chown "$USER" /appl/certhub /appl/certhub/.env && sudo chmod 700 /appl/certhub   # cp -a 가 옛 폴더의 소유자·권한을 덮어쓴다
 cd /appl/certhub
 cp /반입경로/compose.yaml compose.yaml                 # 새 compose.yaml (데이터 폴더를 쓴다)
+[ -d scripts ] || { sudo cp -r /반입경로/scripts scripts && sudo chown -R root:root scripts && sudo chmod 755 scripts && sudo chmod 644 scripts/*; }   # 배포 스크립트
 vi .env                                              # CERTHUB_IMAGE_TAG=<새 태그>, CERTHUB_HOST_DATA_DIR=/data/certhub 줄 추가
 docker compose run --rm -T certhub python -m app.cli check-key --key-file /data/master.key < /dev/null   # 두 값이 n/n
 docker compose up -d && docker compose ps
@@ -427,6 +451,7 @@ docker compose up -d && docker compose ps
 - 2026-12-22 수정판에서 그 전 이미지로 되돌리면 고친 문제가 돌아온다. 사용 중지한 계정도 암호로 다시 로그인할 수 있고, 로그아웃·암호 변경이 다른 쿠키를 끊지 못하며, 메일 서버 인증서를 검증하지 않고, `master.key` 가 없으면 알리지 않고 새 키를 만든다. 되돌리기 전에 사용 중지한 계정마다 `set-password` 로 임의 암호를 넣고, `docker compose up -d` 바로 전에 `docker compose exec certhub rm /data/session.key` 로 그동안의 쿠키를 무효로 한다.
 - DB 에 더한 칸(사용자 세대값·사용 중지 시각, 알림의 경로별 발송 기록)은 그 전 이미지도 무시하고 읽는다. 그 전 이미지는 한 경로만 실패한 알림을 두 경로로 다시 보낸다.
 - 그 전 이미지는 `허브 종료로 멈춤` 상태를 모른다. 그런 배포는 상태 칸에 `interrupted` 라는 낱말 그대로 나온다.
+- 스크립트 대상을 모르는 이미지(2026.12.28 까지)로 되돌리면 유형이 `script` 인 대상은 `규칙 위반` 으로 나오고, 그 대상이 든 배포는 거부된다. 되돌린 동안은 그 대상을 "배포 제외"로 둔다.
 - 그 전 이미지는 대상 입력 제한이 없다. 다시 아무 설정 검사 명령(대상에서 root 로 실행)·서비스·경로나 저장할 수 있고, 배포 기록에 찍힌 개인키를 가리지 않는다. 그래서 되돌린 동안은 3단계 "역할"의 예전 위험(operator = 모든 Linux 대상의 root)이 돌아온다.
 - 그 전 이미지는 `.prev` 백업을 원래 권한이 아니라 인증서 0644, 개인키 0600 으로 만들고, 실패하면 이번에 새로 만든 파일을 지우지 않고 남긴다.
 - 그 전 이미지는 종료 신호를 받으면 돌던 플레이북을 기다리지 않고 끝낸다 (4단계 "허브를 멈출 때"). 되돌리는 `docker compose up -d` 와 그 뒤의 정지는 배포 중이 아닐 때 한다.
@@ -441,7 +466,7 @@ docker compose up -d && docker compose ps
 |---|---|---|
 | DB 백업 `certhub-db-<날짜>.tgz` | 대상(주소·경로·설정 검사 명령), 접속 계정(계정 이름은 평문, 암호만 암호화), 인증서(개인키만 암호화), 배포·감사 기록(평문. 옛 버전의 배포 기록에는 개인키가 있을 수 있다, 4단계 "사용자 접근 끊기" 5), 사용자 암호 해시 | 정기적으로, 업그레이드 전 |
 | `master.key.backup` | DB의 개인키·접속 암호를 푸는 키 | 처음 한 번. 백업할 때마다 지문이 같은지 확인 |
-| 허브 서버 파일 `certhub-files-<날짜>.tgz` | `secrets/`(모든 Linux 대상에 들어가는 키), `.env`, `compose.override.yaml` | 처음 한 번, 바꿀 때마다 |
+| 허브 서버 파일 `certhub-files-<날짜>.tgz` | `secrets/`(모든 Linux 대상에 들어가는 키), `.env`, `scripts/`(직접 고친 배포 스크립트), `compose.override.yaml` | 처음 한 번, 바꿀 때마다 |
 
 - 허브는 시작할 때 `/data/master.key` 로 DB 의 암호화된 값(인증서 개인키, 접속 계정 암호)을 모두 풀어 본다.
   - 맞으면 로그에 `master.key 확인: key id <16자리>, cert n/n credential m/m` 을 남긴다. key id 는 키에서 계산한 이름이라 키는 드러나지 않는다.
@@ -501,7 +526,7 @@ docker compose run --rm -T certhub python -m app.cli check-key --key-file /data/
 ```bash
 cd /appl/certhub
 umask 077
-sudo tar czf - --numeric-owner secrets .env $(ls compose.override.yaml 2>/dev/null) > certhub-files-$(date +%F).tgz
+sudo tar czf - --numeric-owner secrets .env $(ls -d scripts compose.override.yaml 2>/dev/null) > certhub-files-$(date +%F).tgz
 ```
 
 복구 (데이터 폴더가 망가졌을 때):
@@ -535,7 +560,7 @@ docker compose up -d
   1. 옛 서버: 배포 중이 아닐 때 위 DB 백업을 마지막 `docker compose start` 없이 실행하고, 허브 서버 파일 백업도 받는다. 옛 허브는 멈춘 채로 둔다 (`stop` 한 컨테이너는 재부팅해도 다시 뜨지 않는다). 두 허브가 함께 돌면 점검·알림이 겹치고, 백업 뒤 옛 허브에서 바뀐 내용은 새 허브에 없다.
   2. 새 서버: 3단계 "준비 확인"(Docker 28 이상, `userns`·`rootless` 없음, `getent passwd 10001`, Docker 내부 대역과 `daemon.json`)을 먼저 끝낸다. 대역은 아래 첫 `docker compose` 명령이 `certhub_default` 네트워크를 만들기 전에 정한다. SSH 터널 계정과 sshd 설정, `sudo systemctl enable docker` 도 새 서버에 다시 한다.
   3. `sudo install -d -m 700 -o "$USER" /appl/certhub && cd /appl/certhub` 와 `sudo install -d -m 700 -o 10001 -g 10001 /data/certhub` 를 하고(SELinux 를 켠 Docker 면 3단계 "파일 놓기"의 SELinux 표시도), `/appl/certhub` 에 지금 쓰는 태그의 `certhub-<태그>.tar`·`.sha256` 과 같은 버전의 `compose.yaml`·`README.md` 를 놓고 `sha256sum -c`, `docker load -i`. `compose.yaml`·`README.md` 는 어느 백업에도 들어 있지 않다.
-  4. `sudo tar xzpf certhub-files-<날짜>.tgz --numeric-owner -C /appl/certhub` (`secrets` 는 소유자 10001 과 권한 유지). `.env`·`compose.override.yaml` 은 옛 서버 운영 계정의 UID 로 풀리므로 `sudo chown "$USER" .env` (override 가 있으면 그것도).
+  4. `sudo tar xzpf certhub-files-<날짜>.tgz --numeric-owner -C /appl/certhub` (`secrets` 는 소유자 10001, `scripts` 는 root 와 권한 유지). `.env`·`compose.override.yaml` 은 옛 서버 운영 계정의 UID 로 풀리므로 `sudo chown "$USER" .env` (override 가 있으면 그것도).
   5. `.env` 의 `CERTHUB_BIND` 를 관리 NIC IP 로 바꿔 두었다면 새 서버 IP 로 고친다 (옛 IP 가 남아 있으면 `docker compose up -d` 가 포트를 열지 못한다). `CERTHUB_HUB_URL` 에 옛 서버 주소가 있으면 그것도 고친다.
   6. DB 백업과 `master.key.backup` 을 `/appl/certhub` 로 옮기고, `umask 077` 뒤 위 복구 절차를 `tar xzf` 줄부터 실행한다. 망가진 데이터 보관, `cmp` 비교, `mv`·`install -d` 줄은 건너뛴다 (3 에서 만든 빈 데이터 폴더에 복구한다. 옛 데이터가 없어 `cmp` 가 늘 다르게 나온다). 단 새 서버에서 허브를 시험으로 띄운 적이 있으면(`/data/certhub` 가 비어 있지 않으면) `docker compose down` 후 그 폴더를 `mv` 로 옆으로 옮기고 빈 폴더를 다시 만든다 (SELinux 를 켠 Docker 면 새 폴더에 표시도 다시 붙인다. 위 복구 절차의 SELinux 줄).
   7. 새 서버 IP 를 대상 `authorized_keys` 의 `from=`, WinRM 허용 IP, 대상과 네트워크 방화벽(22, 5986, 대상 TLS 포트), 메일 릴레이 허용 목록에 추가한다. 메일 릴레이를 빠뜨리면 알림 메일만 조용히 실패한다 (알림 화면에만 표시). 끝나면 알림 화면의 "시험 알림 보내기"와 위 키 확인으로 점검한다.
@@ -612,12 +637,14 @@ docker compose up -d
 | 대상 입력 규칙: 허용 목록 밖 설정 검사 명령, 셸 문법(`;`), 시스템 폴더(`/etc/cron.d`), 신뢰 인증서 폴더(`/etc/ssl/certs`), 설정 폴더(`conf.d`), 허용 목록 밖 서비스를 새 대상·수정 모두 거부하고 저장하지 않음. 컨테이너 안 `check-targets` | 13/13 |
 | HTTP 로그인과 세션 유지, 127.0.0.1 로만 열림 | 확인 |
 | 자동 테스트: 최종 이미지 안에서 (리눅스 전용 시험 포함, 네트워크 없이. 12-28 보강판) | ansible-core 2.21 이미지 1100개 통과, 1개 건너뜀 (소스 폴더 전용). 2.16 이미지 1100개 통과, 1개 건너뜀 |
-| 자동 테스트: Windows 개발 PC (Python 3.11, 12-28) | 1092개 통과, 9개 건너뜀 (리눅스 전용) |
+| 자동 테스트: Windows 개발 PC (Python 3.11, 12-30) | 1243개 통과, 9개 건너뜀 (리눅스 전용) |
 | 자동 테스트: PostgreSQL 16 (TLS `verify-full`, 최소 권한 계정, 12-28. 아래 "PostgreSQL" 줄) | 1071개 통과, 30개 건너뜀 (SQLite 전용, 리눅스 전용). 로그·출력에 암호 없음 |
 | 보강 기능 종단 시험 (12-28, 2.21 이미지, 가짜 nginx 4대. 옛 이미지로 쌓은 DB 를 새 이미지로 올려서): 시작 전 `check-targets`·`check-key`, 옛 DB 에 배포 범위 칸 자동 추가, 새 인증서를 올린 직후 4대 모두 `이전 버전 #2`(불일치 아님)와 상태 거르기, 인증서가 덮지 않는 이름의 대상이 있으면 전체 배포 거부 → 배포 제외 뒤 진행, 접속 계정의 계정을 틀리게 고치면 고른 배포 실패 → 되돌린 뒤 고른 서버 1대만 성공(결과에 그 1대뿐), 그 뒤 점검에서 나머지 3대에 `배포한 인증서와 다름` 알림 없음, "이 인증서를 쓰지 않는 서버만"(화면보다 늘어난 수는 거부, 승인 받기 켬)으로 3대 성공 → 4대 `일치`, 대상 상세의 배포 이력·전체 지문, 배포 기록·인증서 버전 목록, 감사 기록 `credential.update`·`scan.start`(암호 값 없음), 브라우저 콘솔에 CSP 위반 없음 | 27/27 |
 | `/appl`·`/data` 배치 (12-28, Docker Desktop VM 안의 폴더): 데이터 폴더가 없으면 `bind source path does not exist` 로 시작하지 않음, 10001 소유 700 폴더에 DB·`master.key`·`session.key`(600) 생성, `down`/`up` 뒤 데이터·로그인 유지, root 소유 폴더면 허브가 `unable to open database file` 로 시작 거부, 폴더 권한 755 면 시작 로그에 경고(700 이면 없음), Docker 볼륨(`certhub-data`)의 데이터를 새 폴더로 옮겨 `cert 2/2`, 묶음의 tar·`compose.yaml`·`.env.example` 만으로 새 폴더에 설치하고 4대 배포 | 확인 |
 | 명령 묶음 통째로 붙여 넣기 (12-28, 실제 Compose v5.5.1, `bash < 묶음` 으로 흉내): 6단계 DB 백업 묶음에서 `docker compose run -T` 줄에 `< /dev/null` 이 없으면 첫 `run` 이 뒤 줄을 표준 입력으로 먹어 `sha256sum`·`docker compose start` 가 돌지 않고 허브가 멈춘 채 남음. `< /dev/null` 을 붙인 지금 묶음은 끝까지 돌고 허브가 다시 뜸. `check-key --key-file /data/master.key < /dev/null`, `check-targets < /dev/null`, `cat ... < /dev/null | cmp` 형태 확인 | 확인 |
 | 인벤토리 값 `!unsafe` (12-24, ansible-core 2.21·2.16 이미지 각각): `{{`·`{%` 가 든 접속 암호는 화면이 저장 거부, `{#`(Jinja 주석)·`$`·따옴표·`` ` ``·`!` 가 든 sudo 암호는 글자 그대로 sudo 에 전달되어 배포 성공(템플릿으로 풀리지 않음), 배포 기록에 그 암호 없음. 대조로 대상의 암호를 바꾸면 그 대상만 실패 | 2.21·2.16 모두 7/7 |
+| 배포 스크립트 (12-30, 허브 이미지 2.21.7·2.16.20 각각의 컨테이너 안에서 플레이북을 로컬 접속으로 실행. Tomcat·HAProxy 자리에는 시험용 TLS 서버): Tomcat 키스토어 교체와 소유자·권한 유지, 암호가 다르거나 JKS·링크면 바꾸지 않음, 다른 인증서가 나오거나 다시 시작이 실패하면 되돌림, 디스크가 차서 사본을 만들지 못하면 원래 파일을 건드리지 않음, 되돌리기도 실패하면 바꾸기 전 파일을 남김, 합친 파일 교체와 DH PARAMETERS 유지, 새 인증서를 7초 늦게 내놓는 서비스를 기다림, 문법이 틀리면 실행하지 않음, 임시 폴더와 개인키가 남지 않음 | 두 버전 모두 22/22. **실제 Tomcat·HAProxy 서버에서는 돌려 보지 않았다** |
+| 인벤토리 값이 글자 그대로 가는지 (12-30, 2.21.7·2.16.20): `0123`, `yes`, `null`, `12:30`, 템플릿 글자가 든 값과 암호. 전에는 2.21 이 `0123` 을 83, `yes` 를 True 로 바꿔 그런 암호로는 로그인할 수 없었다 | 두 버전 모두 그대로 |
 | 강제 종료 신호 (12-24, 2.21·2.16 이미지 각각): `docker compose stop` 으로 기다리는 중(기다림 45초) 5초 뒤 `docker compose kill -s SIGINT certhub` → tini 를 거쳐 허브가 바로 플레이북을 강제로 끝냄(로그 `강제 종료 신호(SIGINT)를 받아 ...`, 메모 `강제 종료 신호(SIGINT)를 받아 기다리지 않고`), 다시 켠 뒤 다시 배포로 복구. 2.16 이미지에서도 정상 종료(기다림)와 단계마다 승인 받기 시험이 같게 통과 | 2.21 5/5, 2.16 31/31 |
 | 단계마다 승인 받기 (12-23, 최종 이미지, 대상 2대): 배포 양식의 체크 상자 기본 켜짐, 시험 단계 뒤 `승인 대기` 로 멈춤(다음 단계 서버는 옛 인증서 그대로, 풀어 둔 개인키 없음), 승인 대기 중 새 배포 거부, 현황 화면 안내, 허브 재시작 뒤에도 `승인 대기`(종료는 기다리지 않음), 오래된 화면의 "다음 단계 진행" 거부, 진행 뒤 나머지 단계 배포 성공, 승인 대기 중 "배포 중단"은 바로 `중단됨`(남은 대상 건너뜀, 옛 인증서 그대로), 감사 기록 `deploy.hold`·`deploy.continue`·`deploy.cancel` | 20/20, 브라우저 확인 |
 | PostgreSQL 16 접속 보안 (Docker 밖에서 쓸 때만. 이미지는 SQLite): 맞는 CA 로만 연결, 다른 CA·`sslmode=disable` 거부, 인증서 확인 없는 주소는 허브·관리 명령이 시작 전에 거부, 틀린 암호·연결 실패 메시지와 로그에 암호 없음, libpq 암호 파일(`PGPASSFILE`) 연결 | 확인 |
@@ -641,7 +668,8 @@ Docker 설정이 아니라 허브 프로그램 쪽 문제다. 고치기 전까�
 - 허브를 멈출 때 기다릴 시간(`CERTHUB_SHUTDOWN_TIMEOUT`)을 넘기거나 강제 종료 신호(SIGINT)를 받으면 돌던 플레이북을 강제로 끝낸다. 그 대상은 복구 단계 없이 확인되지 않은 채 남는다. Docker 가 `stop_grace_period` 뒤 강제로 끝내거나 전원이 끊기면 결과도 기록하지 못한다 → 4단계 "허브를 멈출 때"의 점검 뒤 다시 배포
 - 배포 기록은 PEM 개인키 블록(`-----BEGIN ... PRIVATE KEY-----` 등, JSON·YAML 로 이스케이프된 꼴 포함)과 그 대상의 접속 계정 암호만 가린다. PEM 머리가 없는 base64·DER 개인키와 PuTTY `.ppk` 는 가리지 못한다. 기록이 20만 자를 넘으면 앞 4만 자와 뒤 16만 자만, 한 줄이 8천 자를 넘으면 그 줄의 앞뒤만 남긴다. 옛 버전이 저장한 기록은 화면에서만 개인키를 가리고(접속 암호는 가리지 않는다) DB 와 DB 백업에는 그대로 있다 → 4단계 "사용자 접근 끊기" 5의 확인 명령
 - operator 는 같은 서버를 가리키는 대상을 하나 더 만들어, 허용 폴더 안의 다른 사이트 인증서·개인키 파일을 덮어쓸 수 있다. 허브는 대상끼리 경로가 겹치는지 보지 않는다. 주소 칸이 같은 대상(대소문자는 가리지 않는다)은 한 묶음 안에서도 한 대씩 차례로 배포하지만, 같은 서버를 IP 와 이름으로 따로 적은 대상은 동시에 돌 수 있다 → 한 서버의 대상들은 주소 칸을 같은 값으로 적는다. operator 를 줄 사람은 3단계 "역할"
-- Linux 대상의 복구 단계는 플레이북이 스스로 실패할 때만 돈다 (제한 시간 초과, 허브 종료의 강제 처리 때는 돌지 않는다). 복구는 `.prev` 의 내용과 권한을 되돌리고 이번에 새로 만든 파일을 지우지만, 복구 뒤 설정 검사나 reload 가 실패하면 그대로 멈춘다 ([poc/README.md](poc/README.md) "알려진 한계")
+- Linux 대상의 복구 단계는 플레이북이 스스로 실패할 때만 돈다 (도중에 접속이 끊기거나 제한 시간 초과, 허브 종료의 강제 처리 때는 돌지 않는다). 복구는 `.prev` 의 내용과 권한을 되돌리고 이번에 새로 만든 파일을 지우지만, 복구 뒤 설정 검사나 reload 가 실패하면 그대로 멈춘다 ([poc/README.md](poc/README.md) "알려진 한계")
+- 스크립트 대상은 Linux 만 된다 (Windows 용 `.ps1` 은 없다). 허브는 스크립트가 무엇을 하는지 확인하지 못한다: 머리말의 형식과 문법(`bash -n`)만 보고, 성공은 제공 인증서 지문으로 판단한다. 되돌리기도 스크립트의 `rollback` 이 한다. 도중에 접속이 끊기거나 제한 시간을 넘기거나 강제로 끝나면 `rollback` 이 불리지 않고, 대상의 `/tmp/certhub-*` 에 개인키와 암호 파일이 남을 수 있다 → 서버를 확인한 뒤 지운다
 - PFX 의 암호로 묶인 영역(encryptedData) 안에 또 든 개인키는 풀기 전에는 볼 수 없어, 그 개인키의 암호 반복 횟수는 풀기 전에 막지 못한다
 - 훔친 세션 쿠키는 그 사용자가 로그아웃하거나 로그인 8시간이 지날 때까지 쓸 수 있다 (CSRF 토큰은 다른 사이트가 보내는 양식만 막는다) → 의심되면 4단계 "사용자 접근 끊기"
 - 대상 1대가 제한 시간을 넘기면 허브는 그 플레이북을 끝내지만 자동 복구는 돌지 않는다. 대상 서버에서 이미 실행 중이던 작업 하나는 끝까지 돌 수 있다 → 7단계 표, 4단계 점검 뒤 다시 배포

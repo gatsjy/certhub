@@ -30,7 +30,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import defer, joinedload, selectinload
 from starlette.datastructures import MutableHeaders
 
-from . import db, deployer, listing, logsafe, monitor, status
+from . import db, deployer, listing, logsafe, monitor, scripts, status
 from . import targets as target_rules
 from .certs import MAX_UPLOAD_BYTES, cert_names, fingerprint_sha256, names_cover
 from .models import Alert, CertVersion, Credential, Deployment, DeploymentResult, Target, utcnow
@@ -248,12 +248,27 @@ def _last_deployments(sess) -> dict[int, dict]:
 
 
 # 화면에 보이는 대상 설정. params 에는 시험용 값(simulate_fail)도 있을 수 있어 아는 것만 보낸다.
-_PARAMS = ("cert_path", "key_path", "cert_service", "cert_test_cmd", "iis_site", "pfx_legacy")
+_PARAMS = ("cert_path", "key_path", "cert_service", "cert_test_cmd", "iis_site", "pfx_legacy", "script")
 
 
 def _params(target: Target) -> dict:
     stored = target_rules.stored_params(target) or {}
-    return {key: stored[key] for key in _PARAMS if isinstance(stored.get(key), (str, bool))}
+    shown = {key: stored[key] for key in _PARAMS if isinstance(stored.get(key), (str, bool))}
+    if isinstance(stored.get("values"), dict):  # 스크립트에 넘기는 값. 암호는 이름뿐이다
+        shown["values"] = {str(k): str(v) for k, v in stored["values"].items()}
+    return shown
+
+
+def _script_row(script: scripts.Script, used: int) -> dict:
+    return {
+        "name": script.name, "title": script.title, "problem": script.problem, "used": used,
+        "sha256": script.sha256, "modified": _iso(script.modified), "content": script.content,
+        "params": [
+            {"name": p.name, "kind": p.kind, "label": p.label, "help": p.help, "dirs": p.dirs, "ext": p.ext,
+             "values": p.values, "default": p.default, "optional": p.optional}
+            for p in script.params
+        ],
+    }
 
 
 def _target_row(row: listing.TargetRow, policy, names) -> dict:
@@ -507,11 +522,24 @@ def register(app: FastAPI, *, fonts, templates, current_user, reader, csrf_token
                 )
             ]
         return JSONResponse({
-            "credentials": credentials,
+            "credentials": credentials, "scripts": [_script_row(s, 0) for s in policy.all_scripts()],
+            "scripts_problem": policy.scripts_problem(),
             "test_cmds": {kind: list(cmds) for kind, cmds in policy.test_cmds.items()},
             "services": {kind: list(names) for kind, names in policy.services.items()},
             "defaults": target_rules._DEFAULTS, "cert_dirs": list(policy.cert_dirs),
             "path_rules": list(policy.path_rules), "csv_columns": list(target_rules.CSV_COLUMNS),
+        })
+
+    @app.get("/api/scripts")
+    def api_scripts(user: dict = Depends(reader("admin", "operator"))):
+        """허브 서버의 스크립트 폴더에 있는 배포 스크립트 (scripts.py). 물을 때마다 새로 읽는다. 바꾸는 경로는 없다."""
+        with db.session_scope() as sess:
+            used = listing.script_use(sess, policy)[0]
+        problem = policy.scripts_problem()
+        return JSONResponse({
+            "rows": [_script_row(s, used[s.name]) for s in policy.all_scripts()], "problem": problem,
+            # 대상이 쓰고 있는데 폴더에 없는 것. 그 대상이 있으면 배포가 시작되지 않는다
+            "missing": [] if problem else sorted(name for name in used if policy.script(name) is None),
         })
 
     @app.get("/api/alerts")
@@ -547,8 +575,10 @@ def register(app: FastAPI, *, fonts, templates, current_user, reader, csrf_token
             used = dict(sess.execute(
                 select(Target.credential_id, func.count()).group_by(Target.credential_id)
             ).all())
+            secrets = listing.script_use(sess, policy)[1]
             return JSONResponse({"rows": [
                 {"id": c.id, "name": c.name, "kind": c.kind, "username": c.username,
-                 "has_secret": bool(c.secret_enc), "used": used.get(c.id, 0)}
+                 "has_secret": bool(c.secret_enc),
+                 "used": secrets[c.name] if c.kind == "script" else used.get(c.id, 0)}
                 for c in sess.scalars(select(Credential).order_by(Credential.name))
             ]})

@@ -32,6 +32,8 @@ services:
       CERTHUB_SECURE_COOKIES: "0"
       # 비밀 파일 위치 (아래 secrets 폴더 마운트)
       CERTHUB_SSH_KEY_FILE: /run/certhub/secrets/ssh_key
+      # 배포 스크립트 (아래 scripts 폴더 마운트). Tomcat 처럼 방식이 다른 Linux 서버에 쓴다
+      CERTHUB_SCRIPTS_DIR: /run/certhub/scripts
       # Ansible 기본 ssh 인자(-C 압축 포함)를 대신한다. -C 나 Compression=yes 를 넣지 않는다
       # (OpenSSH 압축 경로의 알려진 결함을 피한다. 배포하는 파일이 작아 압축할 필요가 없다).
       ANSIBLE_SSH_ARGS: >-
@@ -93,6 +95,9 @@ services:
       # SSH 개인키(ssh_key), known_hosts, (선택) 내부 CA 파일. 읽기 전용. 이것도 따로 백업한다.
       # z: SELinux 사용 서버(RHEL 계열)에서 컨테이너가 읽을 수 있게 표시. SELinux 가 없으면 무시된다.
       - ./secrets:/run/certhub/secrets:ro,z
+      # 배포 스크립트(.sh). 읽기 전용이다: 넣고 고치는 것은 허브 서버에서 하고, 저장하면 다음 배포부터 쓴다 (scripts/README.md).
+      # 대상 서버에서 root 로 도는 파일이므로 관리자만 쓸 수 있게 둔다.
+      - ./scripts:/run/certhub/scripts:ro,z
     # 쓰기는 /data, 크기를 제한한 메모리 임시 공간만 허용한다.
     read_only: true
     tmpfs:

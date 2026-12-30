@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import re
 import shutil
 import signal
 import stat
@@ -22,7 +23,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from . import certs, crypto, db, logsafe
 from . import targets as target_rules
 from .config import Settings
-from .models import CertVersion, Deployment, DeploymentResult, Target, utcnow
+from .models import (
+    CertVersion, Credential, Deployment, DeploymentResult, DeploymentScript, Target, utcnow,
+)
 from .status import SCOPE_LABELS, stale_targets
 from .timefmt import fmt
 from .verify import fetch_served
@@ -63,6 +66,10 @@ _FORCED_MESSAGE = (
     "복구 단계는 돌지 않았다. 대상별 기록에 적힌 파일을 점검한 뒤 다시 배포할 것."
 )
 _KILLED_NOTE = "[허브] 허브 종료로 플레이북을 강제로 끝냈다 (복구 단계 없음). {check} 아래 기록은 끊긴 곳까지다."
+# 플레이북 출력에 찍히는 작업 이름 (poc/roles/cert_script/tasks/main.yml). 접속이 끊긴 때를 가린다 (_lost_note)
+_SENT_TASK = "[cert_script : 스크립트와 암호 파일 보내기]"
+_RUN_TASK = "[cert_script : 스크립트 실행 (deploy)]"
+_CLEAN_TASK = "[cert_script : 보낸 파일(개인키, 암호 포함) 지우기]"
 _NOT_STARTED_NOTE = "[허브] 허브 종료 중이라 플레이북을 시작하지 않았다. 대상은 바뀌지 않았다."
 _RECOVERED_MESSAGE = "허브 재시작으로 중단됨. 대상별 상태를 점검할 것."
 # 단계마다 승인 받기 (held)
@@ -477,6 +484,33 @@ _REFUSE_SHOWN = 10
 _REFUSE_NAME_MAX = 60
 
 
+def _pin_scripts(sess, settings: Settings, dep_id: int, targets: list[Target]) -> None:
+    """이 배포가 쓸 스크립트의 지금 내용을 기록한다. 배포는 이 내용만 쓴다 (_pinned_policy).
+
+    승인 대기에서 이어 갈 때도 부른다: 그사이 파일이 바뀌었으면 DeployError. 옛 내용으로 이어 가면 고친 까닭(대개
+    스크립트가 틀렸다)을 무시하게 되고, 새 내용으로 이어 가면 시험 단계에서 확인하지 않은 스크립트가 나간다.
+    """
+    policy = target_rules.policy(settings)
+    pinned = {p.name: p.sha256 for p in sess.scalars(select(DeploymentScript).where(DeploymentScript.deployment_id == dep_id))}
+    for name in sorted({t.params.get("script") for t in targets if t.type == "script"}):
+        script = policy.script(name)
+        if script is None or script.problem:  # 규칙 확인(_refuse_rule_violations) 직후에 파일이 바뀌었다
+            raise DeployError(f"스크립트 {name} 을 읽을 수 없다. 배포 스크립트 화면을 확인할 것.")
+        if name not in pinned:
+            sess.add(DeploymentScript(deployment_id=dep_id, name=name, sha256=script.sha256, content=script.content))
+        elif pinned[name] != script.sha256:
+            raise DeployError(
+                f"이 배포를 시작한 뒤 스크립트 {name} 이 바뀌었다. 이 배포를 중단하고 새로 배포할 것 "
+                "(새 배포는 바뀐 스크립트를 가장 낮은 단계부터 다시 시험한다)."
+            )
+
+
+def _pinned_policy(sess, settings: Settings, dep_id: int) -> target_rules.Policy:
+    """배포를 시작할 때 기록한 스크립트만 쓰는 허용 규칙."""
+    rows = sess.scalars(select(DeploymentScript).where(DeploymentScript.deployment_id == dep_id))
+    return target_rules.pin(target_rules.policy(settings), {row.name: row.content for row in rows})
+
+
 def _refuse_rule_violations(settings: Settings, targets: list[Target]) -> None:
     """배포할 대상 가운데 허용 규칙(targets.target_violations)에 맞지 않는 것이 있으면 DeployError.
 
@@ -649,6 +683,7 @@ def start_deployment(
             dep_id = _create_deployment(
                 sess, version_id, username, targets, stage_approval=stage_approval, scope=scope
             )
+            _pin_scripts(sess, settings, dep_id, targets)
             _refuse_if_shutting_down()  # 기록하는 사이 종료가 시작됐으면 기록을 되돌린다
         _launch(settings, master_key, dep_id)
     return dep_id
@@ -828,6 +863,7 @@ def start_retry(
                 sess, source.version_id, username, targets,
                 retry_of=source.id, excluded=excluded, left_out=left_out, stage_approval=stage_approval,
             )
+            _pin_scripts(sess, settings, dep_id, targets)
             _refuse_if_shutting_down()  # 기록하는 사이 종료가 시작됐으면 기록을 되돌린다
         _launch(settings, master_key, dep_id)
     return dep_id, len(excluded)
@@ -945,7 +981,9 @@ def continue_deployment(
                 raise DeployError(reason)
             pending = [r for r in dep.results if r.status == "pending"]
             # 삭제·이름 변경·배포 제외된 대상은 실행할 때 건너뛴다. 보낼 대상만 규칙을 다시 본다.
-            _refuse_rule_violations(settings, [t for _, t, why in _match(sess, pending) if why is None])
+            targets = [t for _, t, why in _match(sess, pending) if why is None]
+            _refuse_rule_violations(settings, targets)
+            _pin_scripts(sess, settings, dep_id, targets)
             held_message = dep.message
             # 확인과 변경을 한 문장으로 한다: 두 번 누름, 중단과 겹쳐도 한쪽만 된다. 본 승인 대기(held_at)도 같아야 한다.
             same_hold = Deployment.held_at.is_(None) if dep.held_at is None else Deployment.held_at == dep.held_at
@@ -978,7 +1016,7 @@ def _run(settings: Settings, master_key: bytes, dep_id: int) -> None:
     """
     workdir: Path | None = None
     final_status, message = "failed", None
-    changed = 0  # 배포 도중 삭제·이름 변경·배포 제외로 바뀌어 건너뛴 대상 수
+    changed = 0  # 배포 도중 삭제·이름 변경·배포 제외되거나 스크립트가 바뀌어 건너뛴 대상 수
     try:
         with db.session_scope() as sess:
             dep = sess.get(Deployment, dep_id)
@@ -1086,7 +1124,7 @@ def _run(settings: Settings, master_key: bytes, dep_id: int) -> None:
                 shutil.rmtree(workdir, ignore_errors=True)
             if changed:
                 note = (
-                    f"배포 도중 대상 {changed}대가 삭제·이름 변경·배포 제외로 바뀌어 건너뛰었다. "
+                    f"배포 도중 대상 {changed}대가 삭제·이름 변경·배포 제외·스크립트 변경으로 바뀌어 건너뛰었다. "
                     "대상별 기록을 확인하고, 필요하면 전체 배포로 보낼 것."
                 )
                 message = f"{message} {note}" if message else note
@@ -1181,6 +1219,10 @@ _CHANGED_LOGS = {
         "다른 서버일 수 있어 배포하지 않고 건너뛰었다."
     ),
     "disabled": "배포를 시작한 뒤 '배포 제외'로 바뀌어 건너뛰었다.",
+    "script": (
+        "배포를 시작한 뒤 이 대상의 스크립트나 값이 바뀌었다. 이 배포는 시작할 때의 스크립트만 쓰므로 접속하지 않고 "
+        "건너뛰었다. 이 대상만 다시 배포할 것."
+    ),
 }
 
 
@@ -1215,7 +1257,17 @@ def _deploy_one(
             res.status, res.finished_at = "skipped", utcnow()
             res.log = _CHANGED_LOGS[why].format(name=target.name if target else "")
             return "skipped"
-        problems = target_rules.target_violations(target, target_rules.policy(settings))
+        policy = _pinned_policy(sess, settings, res.deployment_id)
+        problems = target_rules.target_violations(target, policy)
+        if problems and target.type == "script" and not target_rules.target_violations(
+            target, target_rules.policy(settings)
+        ):
+            # 지금 폴더의 스크립트로는 맞는 설정이다: 배포하는 사이 사람이 다른 스크립트를 골랐거나 스크립트와 값을 함께 고쳤다
+            res.status, res.finished_at, res.log = "skipped", utcnow(), _CHANGED_LOGS["script"]
+            return "skipped"
+        run = None
+        if target.type == "script" and not problems:
+            run, problems = _script_run(sess, master_key, target, policy)
         if problems:
             # 배포를 시작할 때 거르지만(_refuse_rule_violations), 그 뒤 화면을 거치지 않고 바뀐 대상
             # (DB 직접 수정 따위)도 대상에서 root 로 쓰이거나 허브에서 템플릿으로 실행되지 않게 막는다.
@@ -1232,7 +1284,7 @@ def _deploy_one(
         res.status, res.started_at = "running", utcnow()
         snap = {
             "name": target.name, "host": target.host, "port": target.port,
-            "type": target.type, "params": target.params,
+            "type": target.type, "params": target.params, "script": run,
         }
         cred = None
         if target.credential is not None:
@@ -1263,7 +1315,11 @@ def _deploy_one(
     if isinstance(log, str):
         # 배포 기록은 모든 사용자가 본다. 개인키 PEM 이나 접속 암호가 어떤 까닭으로든 출력에 찍혔으면 가리고,
         # 너무 긴 줄은 줄인다. 저장하는 기록은 모두 여기를 거친다 (_run_ansible 은 받은 출력 그대로다).
-        log = logsafe.sanitize(log, [cred["secret"]] if cred and cred["secret"] else ())
+        hidden = [cred["secret"]] if cred and cred["secret"] else []
+        if run:
+            hidden += run["secrets"].values()
+            log = f"[허브] 스크립트 {run['name']} (SHA-256 {run['sha256'][:16]}…)\n{log}"
+        log = logsafe.sanitize(log, hidden)
 
     fp_after = not_after = None
     if not simulate:
@@ -1306,6 +1362,25 @@ def _deploy_one(
     return "success" if ok else "failed"
 
 
+def _script_run(sess, master_key: bytes, target: Target, policy: target_rules.Policy) -> tuple[dict | None, list[str]]:
+    """스크립트를 돌리는 데 필요한 것: 내용, 값, 푼 암호. 암호를 찾을 수 없으면 (None, 까닭들)."""
+    script = policy.script(target.params["script"])
+    values, names = target_rules.script_values(target.params, script)
+    # 비운 암호도 (빈 파일로) 보낸다: 스크립트가 없는 변수로 멈추지 않게
+    secrets, problems = {p.name: "" for p in script.params if p.kind == "secret"}, []
+    for param, name in names.items():
+        cred = sess.scalar(select(Credential).where(Credential.name == name, Credential.kind == "script"))
+        if cred is None or not cred.secret_enc:
+            problems.append(f"스크립트 암호: 접속 계정 화면에 '{name}' 이 없다 ({param})")
+        else:
+            secrets[param] = crypto.decrypt(master_key, cred.secret_enc, b"credential.secret").decode("utf-8")
+    if problems:
+        return None, problems
+    return {
+        "name": script.name, "sha256": script.sha256, "content": script.content, "values": values, "secrets": secrets,
+    }, []
+
+
 # 서버(주소)마다 하나인 잠금. 한 서버에 이름(SNI)이 여럿이면 대상도 여럿이고, 같은 묶음에 들어 동시에 돌 수 있다.
 # 같은 인증서·개인키 파일을 쓰면 한쪽의 복구 단계(새로 만든 파일 삭제, .prev 되돌리기)가 다른 쪽이 방금 설치하고
 # 검증까지 마친 파일을 지우거나 되돌린다. 그래서 같은 주소의 플레이북은 차례로 돌린다. 주소를 글자로 비교하므로
@@ -1335,15 +1410,23 @@ def _run_simulated(snap: dict) -> tuple[bool, str]:
     return True, f"[simulate] {snap['name']}: 실제 접속 없이 성공 처리"
 
 
-class _Unsafe(str):
-    """Ansible 이 템플릿으로 해석하면 안 되는 값 (인벤토리에 !unsafe 로 적는다).
+class _UnsafeMap(dict):
+    """Ansible 이 템플릿으로 해석하면 안 되는 값들 (인벤토리에 !unsafe 로 적는다).
 
     접속 계정과 암호에 '{#', '{{', '{%' 가 들어 있으면 Ansible 은 템플릿 오류를 내면서 그 인벤토리 줄을
     출력에 그대로 찍는다. 그 출력은 배포 기록으로 저장돼 모든 사용자가 본다 (암호 유출).
     DB 에서 온 다른 값(주소, 경로, 서비스, 설정 검사 명령, IIS 사이트)도 !unsafe 로 적는다. 화면 입력과 배포 전
     확인이 템플릿을 막지만, 그것을 거치지 않은 값이 허브 서버(Ansible 을 돌리는 곳)에서 lookup 따위로 실행되지
     않게 한 겹 더 막는다. 플레이북에서는 보통 글자처럼 쓰인다.
+
+    값 하나하나가 아니라 묶음에 붙인다. ansible-core 2.19 부터는 `!unsafe '0123'` 의 따옴표를 무시하고 값을 다시
+    풀어서 83 으로 바꾼다 (yes 는 True, null 은 None). 암호가 다른 값이 되어 로그인이 실패한다. 묶음 안의 값은
+    따옴표대로 읽는다. ansible-core 2.16 은 묶음 안의 묶음을 비워 버리므로 안쪽 묶음에도 따로 붙인다.
     """
+
+
+class _UnsafeList(list):
+    """_UnsafeMap 의 목록판."""
 
 
 class _InventoryDumper(yaml.SafeDumper):
@@ -1351,7 +1434,10 @@ class _InventoryDumper(yaml.SafeDumper):
 
 
 _InventoryDumper.add_representer(
-    _Unsafe, lambda dumper, value: dumper.represent_scalar("!unsafe", str(value))
+    _UnsafeMap, lambda dumper, value: dumper.represent_mapping("!unsafe", value)
+)
+_InventoryDumper.add_representer(
+    _UnsafeList, lambda dumper, value: dumper.represent_sequence("!unsafe", value)
 )
 
 
@@ -1364,22 +1450,28 @@ def inventory_yaml(settings: Settings, snap: dict, cred: dict | None) -> str:
 def build_inventory(settings: Settings, snap: dict, cred: dict | None) -> dict:
     """대상 한 대만 담은 인벤토리. 유형 이름이 곧 플레이북의 그룹 이름이다."""
     params = snap["params"]
-    # DB 에서 온 글자 값은 모두 !unsafe (_Unsafe 참고). 템플릿으로 남겨 두는 것은 아래 ansible_python_interpreter 뿐이다.
-    hostvars: dict = {"ansible_host": _Unsafe(snap["host"]), "verify_port": snap["port"]}
-    if snap["type"] in ("nginx", "apache"):
-        for key in ("cert_path", "key_path", "cert_service"):
-            hostvars[key] = _Unsafe(params[key])
-        # 허용 목록의 명령 글자 그대로 (옛 기록의 공백만 맞춘다). 플레이북은 이것을 공백으로 나눠 실행한다.
-        hostvars["cert_test_cmd"] = _Unsafe(target_rules.canonical_cmd(params["cert_test_cmd"]))
+    # 대상의 값은 모두 !unsafe (_UnsafeMap 참고). 템플릿으로 남겨 두는 것은 아래 ansible_python_interpreter 뿐이다.
+    hostvars = _UnsafeMap(ansible_host=snap["host"], verify_port=snap["port"])
+    if snap["type"] in ("nginx", "apache", "script"):
+        if snap["type"] == "script":
+            run = snap["script"]
+            # 값만 넣는다. 암호는 인벤토리에도 환경 변수에도 넣지 않고 파일로 보낸다 (_write_bundle)
+            hostvars["script_values"] = _UnsafeMap({f"P_{k}": v for k, v in run["values"].items()})
+            hostvars["script_secrets"] = _UnsafeList(f"P_{k}_FILE" for k in run["secrets"])
+        else:
+            for key in ("cert_path", "key_path", "cert_service"):
+                hostvars[key] = params[key]
+            # 허용 목록의 명령 글자 그대로 (옛 기록의 공백만 맞춘다). 플레이북은 이것을 공백으로 나눠 실행한다.
+            hostvars["cert_test_cmd"] = target_rules.canonical_cmd(params["cert_test_cmd"])
         if settings.ssh_key_file:
             hostvars["ansible_ssh_private_key_file"] = settings.ssh_key_file
         if cred:
-            hostvars["ansible_user"] = _Unsafe(cred["username"])
+            hostvars["ansible_user"] = cred["username"]
             if cred["secret"]:
-                hostvars["ansible_become_password"] = _Unsafe(cred["secret"])
+                hostvars["ansible_become_password"] = cred["secret"]
     else:
         hostvars.update(
-            iis_site=_Unsafe(params["iis_site"]),
+            iis_site=params["iis_site"],
             pfx_legacy=bool(params.get("pfx_legacy")),
             ansible_connection="winrm",
             ansible_port=5986,
@@ -1388,9 +1480,9 @@ def build_inventory(settings: Settings, snap: dict, cred: dict | None) -> dict:
             ansible_winrm_server_cert_validation=settings.winrm_cert_validation,
         )
         if cred:
-            hostvars["ansible_user"] = _Unsafe(cred["username"])
+            hostvars["ansible_user"] = cred["username"]
             if cred["secret"]:
-                hostvars["ansible_password"] = _Unsafe(cred["secret"])
+                hostvars["ansible_password"] = cred["secret"]
     return {
         "all": {
             "hosts": {
@@ -1579,6 +1671,14 @@ def _output_after_kill(proc: subprocess.Popen) -> tuple:
         return exc.stdout, exc.stderr
 
 
+def _write_bundle(folder: Path, run: dict) -> None:
+    """대상으로 보낼 스크립트와 암호 파일을 작업 폴더에 쓴다. 암호 파일 이름은 받는 환경 변수 이름이다 (P_이름_FILE)."""
+    folder.mkdir(mode=0o700)
+    _write_private(folder / "script.sh", run["content"].encode("utf-8"))
+    for name, secret in run["secrets"].items():
+        _write_private(folder / f"P_{name}_FILE", f"{secret}\n".encode("utf-8") if secret else b"")
+
+
 def _run_ansible(
     settings: Settings,
     snap: dict,
@@ -1589,11 +1689,15 @@ def _run_ansible(
 ) -> tuple[bool, str]:
     inventory_path = workdir / f"inventory-{snap['name']}.yml"
     _write_private(inventory_path, inventory_yaml(settings, snap, cred).encode("utf-8"))
+    bundle = None
     cmd = [
         "ansible-playbook", "-i", str(inventory_path), "deploy.yml",
         "-e", f"cert_fullchain_file={fullchain_path}",
         "-e", f"cert_key_file={key_path}",
     ]
+    if snap["type"] == "script":
+        bundle = workdir / f"script-{snap['name']}"
+        cmd += ["-e", f"script_bundle={bundle}"]
     # cryptography 51 의 DSA 경고가 모든 배포 기록에 남지 않게 한다 (ansible 의 ssh-agent 모듈이 가져온다).
     # 경고 문구로만 거른다: 종류(category)를 적으면 Python 이 시작할 때 cryptography 를 불러오려 한다.
     warnings_filter = "ignore:DSA is deprecated"
@@ -1604,6 +1708,8 @@ def _run_ansible(
         PYTHONWARNINGS=warnings_filter,
     )
     try:
+        if bundle:
+            _write_bundle(bundle, snap["script"])
         # 띄우기와 등록을 한 잠금 안에서 한다: 허브 종료가 시작된 뒤에는 새 플레이북을 띄우지 않고,
         # 강제로 끝낼 때(_force_stop) 띄운 플레이북을 하나도 놓치지 않는다.
         with _procs_lock:
@@ -1628,7 +1734,8 @@ def _run_ansible(
                     _kill_playbook(proc)
                     out, err = _output_after_kill(proc)
                     return False, (
-                        f"제한 시간({settings.run_timeout}초) 초과.\n"
+                        f"제한 시간({settings.run_timeout}초) 초과."
+                        f"{' ' + _check_note(snap) if snap['type'] == 'script' else ''}\n"
                         f"{_output_text(out)}{_output_text(err)}"
                     )
                 except BaseException:
@@ -1639,26 +1746,62 @@ def _run_ansible(
                     _procs.discard(proc)
     finally:
         inventory_path.unlink(missing_ok=True)
+        if bundle:
+            shutil.rmtree(bundle, ignore_errors=True)
     with _procs_lock:
         killed = proc in _force_killed
     if killed:
         # 허브 종료가 기다릴 시간을 넘겨 다른 스레드에서 끝냈다 (_force_stop). 받은 출력은 끊긴 곳까지 남긴다.
         return False, f"{_killed_note(snap)}\n{_output_text(out)}{_output_text(err)}"
-    return proc.returncode == 0, _output_text(out) + _output_text(err)
+    output = _output_text(out) + _output_text(err)
+    if snap["type"] == "script" and proc.returncode != 0:
+        output = _lost_note(snap, output) + output
+    return proc.returncode == 0, output
 
 
-def _killed_note(snap: dict) -> str:
-    """강제로 끝낸 플레이북의 결과 기록에 붙이는 말. 점검할 곳을 대상 설정에서 적는다."""
+def _lost_note(snap: dict, output: str) -> str:
+    """스크립트를 보낸 뒤 접속이 끊겼으면 기록 앞에 붙이는 말. 아니면 빈 글자.
+
+    Ansible 은 접속이 끊긴 대상(UNREACHABLE)에서 되돌리기(rescue)도 정리(always)도 하지 않는다.
+    어디까지 갔는지는 출력에 찍힌 작업 이름(poc/roles/cert_script)으로 안다.
+    """
+    if not re.search(r"\bunreachable=[1-9]", output) or _SENT_TASK not in output:
+        return ""  # 끊긴 것이 아니거나, 아무것도 보내기 전이다
+    if _CLEAN_TASK in output:
+        return (
+            "[허브] 끝난 뒤 정리하는 중에 접속이 끊겼다. 배포와 되돌리기가 어떻게 됐는지는 아래 기록을 볼 것. 대상의 "
+            "/tmp/certhub-* 폴더에 보낸 개인키와 암호 파일이 남아 있을 수 있으니 확인한 뒤 지울 것.\n"
+        )
+    if _RUN_TASK in output:
+        return f"[허브] 접속이 끊겨 되돌리기(rollback)와 정리를 하지 못했을 수 있다. {_check_note(snap)}\n"
+    return (
+        "[허브] 스크립트를 실행하기 전에 접속이 끊겼다. 대상의 인증서는 바뀌지 않았지만, /tmp/certhub-* 폴더에 보낸 "
+        "개인키와 암호 파일이 남아 있을 수 있으니 지울 것.\n"
+    )
+
+
+def _check_note(snap: dict) -> str:
+    """복구 단계 없이 끝난 대상에서 점검할 곳. 대상 설정에서 적는다."""
     params = snap.get("params") or {}
     if snap.get("type") == "iis":
         check = f"IIS 사이트 '{params.get('iis_site', '')}' 의 HTTPS 바인딩 인증서를 점검할 것."
+    elif snap.get("type") == "script":
+        check = (
+            f"스크립트 {params.get('script', '')} 가 도중에 멈췄다. 그것이 바꾸는 파일과 서비스를 점검할 것. "
+            "대상의 /tmp/certhub-* 폴더에 보낸 개인키와 암호 파일, 바꾸기 전 파일이 남아 있을 수 있으니, 되돌린 뒤 지울 것."
+        )
     else:
         check = (
             f"인증서 {params.get('cert_path', '')} 와 개인키 {params.get('key_path', '')} 가 서로 맞는지, "
             f"{params.get('cert_service', '')} 설정 검사와 reload 가 되는지 점검할 것. "
             "바꾸기 전 파일은 같은 이름에 .prev 를 붙여 남아 있을 수 있다."
         )
-    return _KILLED_NOTE.format(check=check)
+    return check
+
+
+def _killed_note(snap: dict) -> str:
+    """강제로 끝낸 플레이북의 결과 기록에 붙이는 말."""
+    return _KILLED_NOTE.format(check=_check_note(snap))
 
 
 def scan_targets(settings: Settings) -> None:

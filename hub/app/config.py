@@ -55,6 +55,8 @@ class Settings:
     stage_approval_default: bool = True
     # 승인 대기(held)가 이 시간보다 길면 알린다. 0 이면 알리지 않는다
     hold_alert_hours: int = 24
+    # 유형이 script 인 대상이 쓰는 배포 스크립트(.sh) 폴더. 읽기만 한다 (scripts.py)
+    scripts_dir: Path | None = None
 
 
 def _default_runtime_dir(data_dir: Path) -> Path:
@@ -166,4 +168,5 @@ def load_settings() -> Settings:
         shutdown_timeout=max(0, _int("CERTHUB_SHUTDOWN_TIMEOUT", "45")),
         stage_approval_default=_bool("CERTHUB_STAGE_APPROVAL", "1"),
         hold_alert_hours=_hours("CERTHUB_HOLD_ALERT_HOURS", "24", HOLD_ALERT_HOURS_MAX),
+        scripts_dir=Path(env("CERTHUB_SCRIPTS_DIR", "") or _HUB_DIR.parent / "scripts").resolve(),
     )

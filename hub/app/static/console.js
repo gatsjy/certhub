@@ -29,7 +29,7 @@
   /* ---------- 상태 ---------- */
   const state = {
     view: "certs", q: "", seg: {}, sort: { by: "id", dir: -1 },
-    // cert {id, tab, run, raw} / deploy {id, form} / upload / target {id, tab} / target-form {id} / csv / cred {id}
+    // cert {id, tab, run, raw} / deploy {id, form} / upload / target {id, tab} / target-form {id} / csv / cred {id} / script {id: 파일 이름}
     panel: null,
     ask: null,    // 한 번 더 확인하는 중인 동작 ("cancel:5")
     retry: null,  // 다시 배포 양식 { id, skip, approval }
@@ -39,7 +39,7 @@
     s: null, sig: "", skew: 0, at: 0, fails: 0, out: false,
     deps: new Map(),   // 지금까지 읽은 배포 {번호: 줄}
     data: new Map(),   // 화면이 따로 읽는 자료 {주소: {n, text, json, error}}
-    form: null, scanAsked: 0,
+    form: null, scanAsked: 0, on: false,
   };
   const now = () => Date.now() + hub.skew;
   const can = () => hub.s.me.role !== "viewer";
@@ -77,11 +77,11 @@
     try { out = await post(); }
     catch (e) {
       // 다른 탭에서 다시 로그인하면 토큰이 바뀐다. 거부된 요청이므로 같은 사람이면 새 토큰으로 한 번 더 보낸다
-      if (e.status === 403) await load(true);
+      if (e.status === 403) { await load(true); schedule(); } // 아래에서 그만두더라도 되풀이 읽기는 이어 간다
       if (e.status !== 403 || csrf().value === used || hub.s.me.name !== who) { if (hub.out) refresh(true); throw e; }
       out = await post();
     }
-    await load(true);
+    await load(true); schedule();
     return out;
   }
   const spoken = out => out.messages.map(m => m[1]).join(" ");
@@ -94,11 +94,11 @@
     return loading;
   }
   async function pull() {
-    const was = hub.s, live = was && busy();
+    const was = hub.s;
     let changed = false;
     try {
       const s = await (await call("/api/state")).json();
-      hub.skew = Date.parse(s.now) - Date.now(); hub.at = now(); changed = hub.fails > 1; hub.fails = 0;
+      hub.skew = Date.parse(s.now) - Date.now(); hub.at = now(); changed = hub.fails > 1 || hub.out; hub.fails = 0; hub.out = false;
       if (s.csrf) csrf().value = s.csrf;
       const sig = JSON.stringify({ ...s, now: 0, csrf: 0, hub: { ...s.hub, stop_left: 0 } });
       changed ||= sig !== hub.sig; hub.s = s; hub.sig = sig;
@@ -109,7 +109,7 @@
       renderHealth(); if (changed && hub.s) refresh(); return;
     }
     if (was) announce(was, hub.s);
-    if (await sync(changed || live) || changed) refresh(true);
+    if (await sync(true) || changed) refresh(true); // 스크립트 파일이나 감사 로그는 /api/state 가 그대로여도 바뀐다
     renderHealth();
   }
   const working = d => d.status === "running" || d.status === "cancelling";
@@ -117,11 +117,12 @@
 
   // 지금 보이는 것이 따로 읽어야 하는 주소
   function wanted() {
-    const p = state.panel, urls = { monitor: ["/api/alerts"], audit: ["/api/audit"], credentials: ["/api/credentials"] }[state.view]?.slice() ?? [];
+    const p = state.panel, urls = { monitor: ["/api/alerts"], audit: ["/api/audit"], credentials: ["/api/credentials"], scripts: ["/api/scripts"] }[state.view]?.slice() ?? [];
     if (p?.mode === "cert" || p?.mode === "deploy") urls.push(`/api/versions/${p.id}`);
     if (p?.mode === "cert" && p.tab === "log" && runOf(p)) urls.push(`/api/deployments/${runOf(p)}`);
     if (p?.mode === "cert" && p.tab === "log" && p.raw) urls.push(rawURL(p));
     if (p?.mode === "target") urls.push(`/api/targets/${p.id}`);
+    if (can() && (p?.mode === "script" || p?.mode === "target" && target(p.id)?.type === "script")) urls.push("/api/scripts");
     return urls;
   }
   let asked = 0;
@@ -137,7 +138,7 @@
       if (!cur || cur.text !== next.text || cur.error !== next.error) dirty = true;
       hub.data.set(url, next);
     };
-    await Promise.all(wanted().filter(u => force || !hub.data.has(u)).map(one));
+    await Promise.all(wanted().filter(u => force || data(u) === undefined).map(one));
     // 버전을 읽고 나서야 어느 배포를 보일지 정해지는 때가 있다
     const more = wanted().filter(u => !hub.data.has(u));
     if (more.length) await Promise.all(more.map(one));
@@ -148,7 +149,7 @@
   let timer;
   const pause = () => hub.fails ? Math.min(15e3, 3e3 * hub.fails) : document.hidden ? (busy() ? 15e3 : 6e4) : busy() ? 1800 : 15e3;
   function schedule() { clearTimeout(timer); if (!hub.out) timer = setTimeout(tick, hub.s ? pause() : 3e3); }
-  async function tick() { clearTimeout(timer); await load(); if (hub.s && !$("#nav").children.length) start(); schedule(); }
+  async function tick() { clearTimeout(timer); await load(); if (hub.s && !hub.on) start(); schedule(); }
 
   // 끝난 배포와 점검을 알린다
   function announce(was, s) {
@@ -241,8 +242,8 @@
   const badge = ([text, dot]) => `<span class="badge ${dot}"><span class="dot ${dot}"></span>${text}</span>`;
   const mini = ([text, dot]) => `<span class="mini ${dot}"><span class="dot ${dot}"></span>${text}</span>`;
   const dotCell = ([text, dot]) => `<td class="c-dot"><span class="dot ${dot}" title="${text}"></span><span class="sr">${text}</span></td>`;
-  const copyBtn = (what, name) => `<button type="button" class="icon-btn" data-act="copy" data-v="${what}" data-k="copy:${what}" aria-label="${name} 복사" title="복사">${icon("copy", 14)}</button>`;
-  const act = (name, v, ic, text) => `<button type="button" class="icon-btn" data-act="${name}" data-v="${v}" data-k="${name}:${v}" aria-label="${esc(text)}" title="${esc(text.split("|")[0])}">${icon(ic, 14)}</button>`;
+  const copyBtn = (what, name) => `<button type="button" class="icon-btn" data-act="copy" data-v="${esc(what)}" data-k="copy:${esc(what)}" aria-label="${name} 복사" title="복사">${icon("copy", 14)}</button>`;
+  const act = (name, v, ic, text) => `<button type="button" class="icon-btn" data-act="${name}" data-v="${esc(v)}" data-k="${name}:${esc(v)}" aria-label="${esc(text)}" title="${esc(text.split("|")[0])}">${icon(ic, 14)}</button>`;
   const split = h => esc(h).replace(/:/g, ":<wbr>");
   const note = (kind, html, more = "") => `<div class="notice ${kind}"><span class="dot ${kind}"></span><p>${html}</p>${more}</div>`;
   const none = (n, text, more = "") => `<tr><td colspan="${n}" class="wide"><div class="empty"><strong>${text}</strong>${state.q.trim() ? `검색어 <span class="mono">${esc(state.q.trim())}</span><br>` : ""}${more}</div></td></tr>`;
@@ -256,11 +257,12 @@
     certs: ["인증서 인벤토리", "cert", () => hub.s.versions_total, "도메인, SAN, 시리얼, 지문"],
     deployments: ["배포 기록", "history", () => hub.s.deployments_total, "번호, 도메인, 시작한 사람"],
     targets: ["배포 대상", "server", () => hub.s.targets.length, "이름, 주소, 접속 계정"],
+    scripts: ["배포 스크립트", "script", () => "", "파일 이름, 제목"],
     monitor: ["점검과 알림", "clock", () => hub.s.alerts_open || "", "대상, 알림 내용"],
     audit: ["감사 로그", "audit", () => "", "사용자, 작업, 내용"],
     credentials: ["접속 계정", "key", () => "", "이름, 계정"],
   };
-  const views = () => Object.keys(NAV).filter(v => v !== "credentials" || isAdmin());
+  const views = () => Object.keys(NAV).filter(v => v === "credentials" ? isAdmin() : v !== "scripts" || can());
   function renderNav() {
     const name = NAV[state.view][0];
     paint($("#nav"), views().map(v => { const [text, ic, n] = NAV[v], count = n(); return `<li><a href="#${v}" data-k="nav:${v}" aria-label="${text}${v === "monitor" && count ? `, 열린 알림 ${count}건` : ""}" title="${text}"${state.view === v ? ' aria-current="page"' : ""}>${icon(ic)}<span>${text}</span><span class="n mono${v === "monitor" && count ? " hot" : ""}" aria-hidden="true">${count}</span></a></li>`; }).join(""));
@@ -290,7 +292,7 @@
     else if (hub.fails > 1) out.push(note("failed", `허브가 응답하지 않습니다. <span class="mono">${hms(hub.at)}</span>에 읽은 내용이며, 다시 연결되면 저절로 바뀝니다.`));
     if (s.hub.stopping) out.push(note("expiring", `허브가 종료되는 중입니다. 새 배포와 점검을 시작할 수 없습니다.${s.hub.draining.length ? ` 배포 ${codeHTML(s.hub.draining.map(n => `#${n}`).join(", "))}은(는) 이미 시작한 대상만 마치고 멈춥니다.` : ""}`));
     for (const h of s.held) if (!(state.panel?.mode === "cert" && state.panel.tab === "log" && runOf(state.panel) === h.id)) out.push(note("expiring", `${codeHTML(`배포 #${h.id}`)}: ${h.done === null ? "" : `${h.done}단계까지 끝났습니다. `}다음 ${h.next}단계 ${h.count}대가 승인을 기다립니다.`, `<button type="button" class="btn small" data-act="show-run" data-v="${h.id}" data-k="held:${h.id}">확인하기</button>`));
-    return out.length ? `<div class="notices">${out.join("")}</div>` : "";
+    return out.length ? `<div class="notices" id="notices">${out.join("")}</div>` : "";
   }
 
   /* ---------- 인증서 인벤토리 ---------- */
@@ -367,16 +369,17 @@
   const BAD = ["mismatch", "error"];
   const TARGET_SEG = { all: () => true, match: t => t.state === "match", old: t => t.state === "old", bad: t => BAD.includes(t.state), unknown: t => t.state === "unknown" };
   const served = t => !t.fp ? '<span class="muted">-</span>' : t.version ? `<span class="mono">#${t.version}</span>` : "모르는 인증서";
-  const command = t => t.type === "iis" ? `IIS 사이트 ${t.params.iis_site ?? "-"}` : t.params.cert_test_cmd ?? "-";
+  const command = t => t.type === "iis" ? `IIS 사이트 ${t.params.iis_site ?? "-"}` : (t.type === "script" ? t.params.script : t.params.cert_test_cmd) ?? "-";
+  const via = t => t.type === "iis" ? "WinRM" : t.type === "script" ? "SSH, 스크립트" : `SSH, reload ${esc(t.params.cert_service ?? "-")}`;
   function targetRow(t) {
     const sel = state.panel?.mode?.startsWith("target") && state.panel.id === t.id;
     return `<tr data-open="target:${t.id}" class="${sel ? "is-sel" : ""}${t.enabled ? "" : " off"}">
       <td class="w-on">${can() ? `<button type="button" class="switch" role="switch" data-act="enabled" data-v="${t.id}" data-k="enabled:${t.id}" aria-checked="${t.enabled}" aria-label="${esc(t.name)} 배포에 포함" title="${t.enabled ? "배포에 포함" : "배포에서 제외"}"></button>` : `<span class="muted">${t.enabled ? "포함" : "제외"}</span>`}</td>
       <td><span class="two"><button type="button" class="cn-btn" data-act="open" data-k="open:target:${t.id}" title="${esc(t.name)}" aria-expanded="${!!sel}" aria-controls="panel">${hl(t.name)}</button><span class="mono muted cut">${hl(`${t.host}:${t.port}`)}</span></span></td>
-      <td class="w-type"><span class="two"><span>${esc(t.type)}</span><span class="muted">${esc(t.stage)}단계</span></span></td>
+      <td class="w-type"><span class="two"><span>${esc(TYPE[t.type] ?? t.type)}</span><span class="muted">${esc(t.stage)}단계</span></span></td>
       <td class="w-state">${t.problems.length ? badge(["규칙 위반", "failed"]) : badge(SRV[t.state])}</td>
       <td class="w-cert">${t.fp ? `<span class="two"><span>${served(t)}</span><span class="mono ${heat(t.not_after) === "ok" ? "muted" : heat(t.not_after) === "failed" ? "bad" : "warn"}">${t.not_after ? dday(t.not_after) : ""}</span></span>` : '<span class="muted">-</span>'}</td>
-      <td class="w-cmd"><span class="two"><span class="cut mono" title="${esc(command(t))}">${esc(command(t))}</span><span class="muted cut">${t.type === "iis" ? "WinRM" : `SSH, reload ${esc(t.params.cert_service ?? "-")}`}</span></span></td>
+      <td class="w-cmd"><span class="two"><span class="cut mono" title="${esc(command(t))}">${esc(command(t))}</span><span class="muted cut">${via(t)}</span></span></td>
       <td class="w-when mono">${t.checked_at ? when(t.checked_at) : '<span class="muted">-</span>'}</td>
       <td class="c-edit"><div class="acts">${can() ? act("edit-target", t.id, "edit", `${t.name} 수정`) : ""}${act("view", `target:${t.id}`, "panel", `${t.name} 상세 보기`)}</div></td></tr>`;
   }
@@ -385,7 +388,7 @@
     const list = all.filter(TARGET_SEG[seg()] ?? TARGET_SEG.all).filter(t => found(t.name, `${t.host}:${t.port}`, t.type, t.credential, command(t), SRV[t.state][0]));
     const add = can() ? '<button type="button" class="btn small" data-act="add-target" data-k="add-first">대상 추가</button>' : "";
     return `<div class="tools">${segs([["all", "전체", all.length], ["match", "일치", n("match"), "ok"], ["old", "이전 버전", n("old"), "expiring"], ["bad", "확인 필요", n("bad"), "failed"], ["unknown", "미점검", n("unknown")]], "상태로 거르기")}${can() ? `<div class="line"><button type="button" class="btn" data-act="csv" data-k="csv">CSV 가져오기</button><button type="button" class="btn" data-act="add-target" data-k="add-target">${icon("plus", 14)}대상 추가</button></div>` : ""}</div>
-      <div class="card scroll" data-scroll="targets"><table><thead><tr>${th("배포", "w-on")}${th("대상")}${th("유형", "w-type")}${th("상태", "w-state")}${th("제공 인증서", "w-cert")}${th("설정 검사", "w-cmd")}${th("마지막 점검", "w-when")}${th('<span class="sr">빠른 실행</span>', "c-edit")}</tr></thead>
+      <div class="card scroll" data-scroll="targets"><table><thead><tr>${th("배포", "w-on")}${th("대상")}${th("유형", "w-type")}${th("상태", "w-state")}${th("제공 인증서", "w-cert")}${th("배포 방법", "w-cmd")}${th("마지막 점검", "w-when")}${th('<span class="sr">빠른 실행</span>', "c-edit")}</tr></thead>
       <tbody>${list.map(targetRow).join("") || (all.length ? none(8, "조건에 맞는 대상이 없습니다", reset) : none(8, "등록한 배포 대상이 없습니다", add))}</tbody></table></div>
       <p class="foot">${list.length === all.length ? `대상 ${all.length}대` : `${all.length}대 중 ${list.length}대`}, 배포에 포함 ${pool().length}대. 상태는 마지막 점검 결과를 기준 인증서와 비교한 것입니다</p>`;
   }
@@ -446,16 +449,38 @@
   }
 
   /* ---------- 접속 계정 ---------- */
-  const KIND = { ssh: "SSH (Linux)", winrm: "WinRM (Windows)" };
+  const KIND = { ssh: "SSH (Linux)", winrm: "WinRM (Windows)", script: "스크립트 암호" };
+  const SECRET_HINT = { ssh: "SSH는 sudo 암호입니다. 암호 없는 sudo면 비워 두세요", winrm: "WinRM은 암호가 꼭 필요합니다", script: "키스토어 암호처럼 배포 스크립트에 넘길 암호입니다. 대상에서 이 이름을 고릅니다" };
   function credentialsView() {
     const a = data("/api/credentials"), rows = a?.rows ?? [], list = rows.filter(c => found(c.name, c.username, c.kind));
-    const row = c => `<tr data-open="cred:${c.id}" class="${state.panel?.mode === "cred" && state.panel.id === c.id ? "is-sel" : ""}"><td><button type="button" class="cn-btn cut" data-act="open" data-k="open:cred:${c.id}">${hl(c.name)}</button></td><td class="w-kind">${KIND[c.kind] ?? esc(c.kind)}</td><td class="mono"><span class="cut mono">${hl(c.username)}</span></td><td class="w-date">${c.has_secret ? "저장됨" : '<span class="muted">없음</span>'}</td><td class="w-date num mono">${c.used}대</td><td class="c-edit"><div class="acts">${act("view", `cred:${c.id}`, "edit", `${c.name} 고치기`)}</div></td></tr>`;
-    return `<div class="tools"><p class="note">대상 서버에 접속할 때 쓰는 계정입니다. 암호는 암호화해 저장하고 다시 보여 주지 않습니다</p><button type="button" class="btn" data-act="add-cred" data-k="add-cred">${icon("plus", 14)}접속 계정 추가</button></div>
+    const row = c => `<tr data-open="cred:${c.id}" class="${state.panel?.mode === "cred" && state.panel.id === c.id ? "is-sel" : ""}"><td><button type="button" class="cn-btn cut" data-act="open" data-k="open:cred:${c.id}">${hl(c.name)}</button></td><td class="w-kind">${KIND[c.kind] ?? esc(c.kind)}</td><td class="mono"><span class="cut mono">${c.username ? hl(c.username) : "-"}</span></td><td class="w-date">${c.has_secret ? "저장됨" : '<span class="muted">없음</span>'}</td><td class="w-date num mono">${c.used}대</td><td class="c-edit"><div class="acts">${act("view", `cred:${c.id}`, "edit", `${c.name} 고치기`)}</div></td></tr>`;
+    return `<div class="tools"><p class="note">대상 서버에 접속하는 계정과 배포 스크립트에 넘기는 암호입니다. 암호는 암호화해 저장하고 다시 보여 주지 않습니다</p><button type="button" class="btn" data-act="add-cred" data-k="add-cred">${icon("plus", 14)}접속 계정 추가</button></div>
       <div class="card scroll" data-scroll="creds"><table><thead><tr>${th("이름")}${th("종류", "w-kind")}${th("계정")}${th("암호", "w-date")}${th("쓰는 대상", "w-date num")}${th('<span class="sr">빠른 실행</span>', "c-edit")}</tr></thead>
       <tbody>${!a ? waitRow(6, "/api/credentials") : list.map(row).join("") || none(6, rows.length ? "조건에 맞는 접속 계정이 없습니다" : "등록한 접속 계정이 없습니다", rows.length ? reset : "")}</tbody></table></div>`;
   }
 
-  const VIEWS = { certs: certsView, deployments: deploymentsView, targets: targetsView, monitor: monitorView, audit: auditView, credentials: credentialsView };
+  /* ---------- 배포 스크립트 ---------- */
+  // 허브 서버의 scripts 폴더에 있는 파일. 화면에서는 보기만 한다: 대상 서버에서 root 로 돌기 때문이다
+  const script = name => data("/api/scripts")?.rows.find(s => s.name === name);
+  const usable = s => s.problem ? ["쓸 수 없음", "failed"] : ["사용 가능", "ok"];
+  function scriptsView() {
+    const a = data("/api/scripts"), rows = a?.rows ?? [], list = rows.filter(s => found(s.name, s.title, ...s.params.map(p => p.label)));
+    const row = s => `<tr data-open="script:${esc(s.name)}" class="${state.panel?.mode === "script" && state.panel.id === s.name ? "is-sel" : ""}">
+      <td><span class="two"><button type="button" class="cn-btn sans" data-act="open" data-k="open:script:${esc(s.name)}" title="${esc(s.title)}" aria-controls="panel">${hl(s.title)}</button><span class="mono muted cut">${hl(s.name)}</span></span></td>
+      <td class="w-state">${badge(usable(s))}</td>
+      <td class="w-cmd"><span class="cut" title="${esc(s.params.map(p => p.label).join(", "))}">${s.params.length ? esc(s.params.map(p => p.label).join(", ")) : '<span class="muted">없음</span>'}</span></td>
+      <td class="w-date num mono">${s.used}대</td>
+      <td class="w-when mono">${s.modified ? when(s.modified) : "-"}</td>
+      <td class="c-edit"><div class="acts">${act("view", `script:${s.name}`, "panel", `${s.title} 내용 보기`)}</div></td></tr>`;
+    const help = '허브 서버의 <span class="mono">scripts</span> 폴더에 .sh 파일을 넣으면 여기에 보입니다. 쓰는 법은 그 폴더의 README.md에 있습니다';
+    return `${a?.problem ? `<div class="notices">${note("failed", esc(a.problem))}</div>` : ""}${a?.missing.length ? `<div class="notices">${note("failed", `대상이 쓰는 스크립트가 폴더에 없습니다: <span class="mono">${a.missing.map(esc).join(", ")}</span>. 파일을 다시 넣거나 대상을 고칠 때까지 그 대상이 들어간 배포는 시작되지 않습니다.`)}</div>` : ""}
+      <div class="tools"><p class="note">nginx, Apache, IIS는 스크립트가 필요 없습니다. Tomcat처럼 방식이 다른 Linux 서버에만 씁니다</p></div>
+      <div class="card scroll" data-scroll="scripts"><table><thead><tr>${th("스크립트")}${th("상태", "w-state")}${th("넣을 값", "w-cmd")}${th("쓰는 대상", "w-date num")}${th("고친 시각", "w-when")}${th('<span class="sr">빠른 실행</span>', "c-edit")}</tr></thead>
+      <tbody>${!a ? waitRow(6, "/api/scripts") : list.map(row).join("") || (rows.length ? none(6, "조건에 맞는 스크립트가 없습니다", reset) : a.problem ? none(6, "스크립트 폴더를 읽을 수 없습니다") : none(6, "스크립트가 없습니다", help))}</tbody></table></div>
+      <p class="foot">${rows.length ? `<span>${help}</span>` : ""}</p>`;
+  }
+
+  const VIEWS = { certs: certsView, deployments: deploymentsView, targets: targetsView, scripts: scriptsView, monitor: monitorView, audit: auditView, credentials: credentialsView };
   function renderView() {
     const v = $("#view"), top = v.scrollTop;
     paint(v, notices() + VIEWS[state.view]()); v.scrollTop = top;
@@ -650,18 +675,66 @@
         <dt>만료</dt><dd class="mono">${t.not_after ? `${ymd(t.not_after)}, ${dday(t.not_after)}` : "-"}</dd></dl>${t.error && t.fp ? '<p class="hint">접속하지 못해 인증서와 만료일은 마지막으로 본 값입니다</p>' : ""}</section>
       ${t.fp ? `<section class="sec"><h3>제공 인증서 지문 (SHA-256)${copyBtn(`tfp:${t.id}`, "지문")}</h3><p class="hex">${split(t.fp)}</p></section>` : ""}
       <section class="sec"><h3>배포 설정</h3><dl class="kv"><dt>단계</dt><dd>${esc(t.stage)}단계</dd><dt>접속 계정</dt><dd>${t.credential ? esc(t.credential) : "없음 (허브 기본 SSH)"}</dd>
-        ${iis ? `<dt>IIS 사이트</dt><dd>${esc(params.iis_site ?? "-")}</dd><dt>PFX</dt><dd>${params.pfx_legacy ? "구형 암호화 (2016 이하)" : "기본"}</dd>` : `<dt>인증서</dt><dd class="mono">${esc(params.cert_path ?? "-")}</dd><dt>개인키</dt><dd class="mono">${esc(params.key_path ?? "-")}</dd><dt>설정 검사</dt><dd class="mono">${esc(params.cert_test_cmd ?? "-")}</dd><dt>reload</dt><dd class="mono">${esc(params.cert_service ?? "-")}</dd>`}</dl></section>`;
+        ${iis ? `<dt>IIS 사이트</dt><dd>${esc(params.iis_site ?? "-")}</dd><dt>PFX</dt><dd>${params.pfx_legacy ? "구형 암호화 (2016 이하)" : "기본"}</dd>` : t.type === "script" ? scriptFacts(params) : `<dt>인증서</dt><dd class="mono">${esc(params.cert_path ?? "-")}</dd><dt>개인키</dt><dd class="mono">${esc(params.key_path ?? "-")}</dd><dt>설정 검사</dt><dd class="mono">${esc(params.cert_test_cmd ?? "-")}</dd><dt>reload</dt><dd class="mono">${esc(params.cert_service ?? "-")}</dd>`}</dl></section>`;
     const log = () => !d ? waiting(url) : `<div class="past list">${d.history.map(h => { const st = RES[h.status] ?? [h.status, ""]; return `<button type="button" data-act="show-run" data-v="${h.deployment_id}" data-raw="${h.has_log ? h.result_id : ""}" data-k="hist:${h.result_id}"><span class="dot ${st[1]}"></span><span class="mono">배포 #${h.deployment_id}</span><span class="muted"><span class="mono">#${h.version_id}</span> <span class="mono">${when(h.at)}</span></span><span>${st[0]}</span></button>`; }).join("") || '<p class="empty">배포한 기록이 없습니다</p>'}
       ${d.history_total > d.history.length ? `<p class="hint">최근 ${d.history.length}건 / 전체 ${d.history_total}건</p>` : ""}${d.other_names ? `<p class="hint">이름이 다른 기록 ${d.other_names}건은 빠져 있습니다. 배포 기록에서 볼 수 있습니다</p>` : ""}</div>`;
     return `<div class="p-head"><div class="p-top">${badge(SRV[t.state])}${t.enabled ? "" : '<span class="why">배포에서 제외됨</span>'}${closeBtn("상세 패널")}</div>
-        <h2 class="mono">${esc(t.name)}</h2><p class="p-meta"><span class="mono">${esc(t.host)}:${t.port}</span>, ${esc(t.type)}</p>
+        <h2 class="mono">${esc(t.name)}</h2><p class="p-meta"><span class="mono">${esc(t.host)}:${t.port}</span>, ${esc(TYPE[t.type] ?? t.type)}</p>
         ${can() ? `<div class="p-act"><button type="button" class="btn" data-act="edit-target" data-v="${t.id}" data-k="edit">${icon("edit", 14)}수정</button><button type="button" class="btn" data-act="enabled" data-v="${t.id}" data-k="toggle">${t.enabled ? "배포에서 제외" : "배포에 포함"}</button></div>` : ""}</div>
       ${tabs(TABS.target, p.tab)}
       <div class="p-body${turn ? " turn" : ""}" id="p-body" role="tabpanel" aria-labelledby="tab-${p.tab}" data-scroll="target:${p.id}:${p.tab}">${p.tab === "log" ? log() : info()}</div>`;
   }
-  const TYPE = { nginx: "nginx", apache: "Apache", iis: "IIS" };
+  function scriptFacts(params) {
+    const s = script(params.script), label = k => s?.params.find(p => p.name === k)?.label ?? k;
+    return `<dt>스크립트</dt><dd>${s ? `<button type="button" class="link" data-act="open-script" data-v="${esc(s.name)}" data-k="go-script">${esc(s.title)}</button>` : `<span class="mono">${esc(params.script ?? "-")}</span>`}</dd>${Object.entries(params.values ?? {}).filter(([, v]) => v).map(([k, v]) => `<dt>${esc(label(k))}</dt><dd class="mono">${esc(v)}</dd>`).join("")}`;
+  }
+
+  /* ---------- 상세 패널: 배포 스크립트 ---------- */
+  function scriptPanel(p) {
+    const s = script(p.id);
+    if (!s) return `<div class="p-head"><div class="p-top">${closeBtn("상세 패널")}</div><h2>${data("/api/scripts") ? "스크립트를 찾을 수 없습니다" : "불러오는 중입니다"}</h2><p class="p-meta mono">${esc(p.id)}</p></div>`;
+    const using = hub.s.targets.filter(t => t.type === "script" && t.params.script === s.name), lines = s.content.replace(/\n+$/, "").split("\n");
+    const rule = x => x.kind === "path" ? `${x.dirs.map(esc).join(", ")} 안${x.ext.length ? `, ${x.ext.map(esc).join(" ")}` : ""}` : x.kind === "choice" ? x.values.map(esc).join(", ") : x.kind === "secret" ? "접속 계정의 스크립트 암호" : "글자";
+    return `<div class="p-head"><div class="p-top">${badge(usable(s))}${closeBtn("상세 패널")}</div><h2>${esc(s.title)}</h2><p class="p-meta mono">${esc(s.name)}</p></div>
+      <div class="p-body" id="p-body" data-scroll="script:${esc(s.name)}">
+        ${s.problem ? `<section class="sec">${note("failed", `${esc(s.problem)}<br>고칠 때까지 대상에서 고를 수 없고, 이 스크립트를 쓰는 대상에 배포할 수 없습니다.`)}</section>` : ""}
+        <section class="sec"><h3>고치는 방법</h3><p class="plain">허브 서버에서 scripts/${esc(s.name)} 파일을 고쳐 저장하세요. 허브를 다시 켤 필요가 없고, 다음에 시작하는 배포부터 씁니다. 대상 서버에서 root로 도는 파일이라 화면에서는 고칠 수 없습니다.</p></section>
+        <section class="sec"><h3>파일</h3><dl class="kv"><dt>고친 시각</dt><dd class="mono">${s.modified ? when(s.modified) : "-"}</dd><dt>SHA-256</dt><dd class="mono">${esc(s.sha256.slice(0, 16)) || "-"}</dd>
+          <dt>쓰는 대상</dt><dd>${using.map(t => `<button type="button" class="link mono" data-act="go-target" data-v="${t.id}" data-k="using:${t.id}">${esc(t.name)}</button>`).join("<br>") || "없음"}</dd></dl></section>
+        ${s.params.length ? `<section class="sec"><h3>대상마다 넣을 값</h3><dl class="kv wide">${s.params.map(x => `<dt class="mono">${esc(x.name)}</dt><dd>${esc(x.label)}<small>${rule(x)}${x.default ? `. 비우면 ${esc(x.default)}` : x.optional ? ". 비울 수 있음" : ""}</small></dd>`).join("")}</dl></section>` : ""}
+        ${s.content ? `<section class="sec"><h3>내용</h3><div class="term"><div class="term-head"><span class="cut">${esc(s.name)}</span><span class="res">${lines.length}줄</span>${copyBtn(`script:${s.name}`, "스크립트")}</div><div class="term-out raw" tabindex="0" role="region" aria-label="스크립트 내용" data-k="script-text" data-scroll="script-text:${esc(s.name)}">${lines.map((l, i) => `<div class="ln raw lv-${/^\s*#/.test(l) ? "info" : "code"}" data-n="${i + 1}"><span>${esc(l) || " "}</span></div>`).join("")}</div></div></section>` : ""}
+      </div>`;
+  }
+
+  const TYPE = { nginx: "nginx", apache: "Apache", iis: "IIS", script: "스크립트" };
+  const area = kind => kind in { iis: 1, script: 1 } ? kind : "linux"; // 양식에서 유형마다 보이는 칸
+  // 고른 스크립트가 선언한 값의 칸. 이름은 "p:이름" 이고, 보낼 때 script_params 하나로 묶는다
+  function scriptFields(name, values = {}) {
+    const s = hub.form.scripts.find(x => x.name === name);
+    if (!s) return "";
+    if (s.problem) return note("failed", `이 스크립트를 쓸 수 없습니다. ${esc(s.problem)}`);
+    const one = x => {
+      const now = values[x.name] || x.default, id = `p:${x.name}`, must = x.optional ? " (비울 수 있음)" : "";
+      const pick = (list, empty) => `<select class="in" name="${id}">${empty}${now && !list.some(([v]) => v === now) ? `<option value="${esc(now)}" selected>${esc(now)} (목록에 없음)</option>` : ""}${list.map(([v, text]) => `<option value="${esc(v)}"${v === now ? " selected" : ""}>${esc(text)}</option>`).join("")}</select>`;
+      const box = html => `<label class="field"><span class="lab">${esc(x.label)}${must}</span>${html}${x.help ? `<span class="hint">${esc(x.help)}</span>` : ""}</label>`;
+      if (x.kind === "choice") return box(pick(x.values.map(v => [v, v]), x.default ? "" : '<option value="">고르세요</option>'));
+      if (x.kind === "secret") {
+        const names = hub.form.credentials.filter(c => c.kind === "script");
+        return box(pick(names.map(c => [c.name, c.name]), `<option value="">${names.length ? x.optional ? "없음" : "고르세요" : "등록한 스크립트 암호가 없습니다"}</option>`)) + (names.length ? "" : '<span class="hint tight">관리자가 접속 계정에서 종류를 스크립트 암호로 골라 먼저 넣어야 합니다</span>');
+      }
+      return field(id, `${esc(x.label)}${must}`, now, { hint: [esc(x.help), x.kind === "path" ? `<span class="mono">${x.dirs.map(esc).join(", ")}</span> 안의 파일` : ""].filter(Boolean).join("<br>") });
+    };
+    return s.params.map(one).join("");
+  }
+  // 스크립트를 바꿔 고를 때 넣을 값: 이름이 같으면 비운 것까지 그대로 옮긴다. 새 스크립트가 받지 않는 값은 버린다
+  function carried(name, kept, params = {}) {
+    const s = hub.form.scripts.find(x => x.name === name), old = params.values ?? {}, secrets = hub.form.credentials.filter(c => c.kind === "script").map(c => c.name);
+    const fits = (x, v) => v && (x.kind === "choice" ? x.values.includes(v) : x.kind !== "secret" || secrets.includes(v));
+    return Object.fromEntries((s?.params ?? []).map(x => [x.name, kept[x.name] === "" ? "" : [kept[x.name], old[x.name]].find(v => fits(x, v)) ?? (name === params.script ? old[x.name] : "")]));
+  }
   const field = (name, text, value, { hint = "", type = "text", extra = "", mono = true } = {}) => `<label class="field"><span class="lab">${text}</span><input class="in${mono ? " mono" : ""}" type="${type}" name="${name}" value="${esc(value)}" autocomplete="off" spellcheck="false"${extra}>${hint ? `<span class="hint">${hint}</span>` : ""}</label>`;
   function typeFields(kind, cred, cmd) { // 유형에 따라 고를 수 있는 접속 계정과 설정 검사 명령이 다르다
+    if (kind === "script") cmd = "";
     const f = hub.form, need = kind === "iis" ? "winrm" : "ssh", names = f.credentials.filter(c => c.kind === need), known = f.test_cmds[kind] ?? [], basic = f.defaults[kind]?.cert_test_cmd;
     return {
       credential: `<option value="">${kind === "iis" ? "고르세요" : "없음 (허브 기본 SSH 설정)"}</option>${names.map(c => `<option value="${esc(c.name)}"${c.name === cred ? " selected" : ""}>${esc(c.name)} (${esc(c.username)})</option>`).join("")}`,
@@ -670,22 +743,25 @@
   }
   function targetForm(p) {
     const t = p.id ? target(p.id) : null, f = hub.form, params = t?.params ?? {}, kind = t?.type in TYPE ? t.type : "nginx";
-    const head = `<div class="p-head"><div class="p-top"><h2>${p.id ? "대상 수정" : "배포 대상 추가"}</h2>${closeBtn("양식")}</div>${t ? `<p class="p-meta mono">${esc(t.name)}</p>` : '<p class="p-meta">웹서버 설정이 아래 경로의 파일을 이미 쓰고 있어야 합니다</p>'}</div>`;
+    const head = `<div class="p-head"><div class="p-top"><h2>${p.id ? "대상 수정" : "배포 대상 추가"}</h2>${closeBtn("양식")}</div>${t ? `<p class="p-meta mono">${esc(t.name)}</p>` : '<p class="p-meta">서버 설정이 아래 파일을 이미 쓰고 있어야 합니다</p>'}</div>`;
     if (!f || p.id && !t) return head + `<p class="empty">${esc(p.error ?? (f ? "대상을 찾을 수 없습니다" : "불러오는 중입니다"))}</p>`;
     const pick = typeFields(kind, t?.credential, params.cert_test_cmd);
-    return `${head}<form id="target-form" class="p-body form" novalidate autocomplete="off" data-draft="target:${p.id ?? "new"}">
+    return `${head}<form id="target-form" class="p-body form" novalidate autocomplete="off" data-draft="target:${p.id ? `${p.id}:${esc(p.name)}` : "new"}">
         <div class="form-err" id="form-err" role="alert">${t?.problems.length ? note("failed", `지금 설정은 허용 규칙에 맞지 않습니다.<br>${t.problems.map(codeHTML).join("<br>")}`) : ""}</div>
         ${field("name", "이름 (접속하는 호스트 이름)", t?.name ?? "", { hint: t ? "이름을 바꾸면 새 대상으로 봅니다. 지난 점검 결과는 지워집니다" : "브라우저가 접속하는 이름. 점검할 때 SNI로 씁니다", extra: ' placeholder="app1.example.com"' })}
         <div class="pair">${field("host", "주소", t?.host ?? "", { extra: ' placeholder="비우면 이름을 씁니다"' })}${field("port", "포트", t?.port ?? 443, { type: "number", extra: ' min="1" max="65535"' })}</div>
-        <fieldset class="field"><legend>유형</legend><div class="opts n3">${Object.entries(TYPE).map(([k, l]) => `<label><input type="radio" name="type" value="${k}"${k === kind ? " checked" : ""}><span>${l}</span></label>`).join("")}</div></fieldset>
+        <fieldset class="field"><legend>유형</legend><div class="opts">${Object.entries(TYPE).map(([k, l]) => `<label><input type="radio" name="type" value="${k}"${k === kind ? " checked" : ""}><span>${l}</span></label>`).join("")}</div></fieldset>
         <div class="pair">${`<label class="field"><span class="lab">접속 계정</span><select class="in" name="credential">${pick.credential}</select></label>`}${field("stage", "단계", t?.stage ?? 1, { type: "number", extra: ' min="0" max="99"' })}</div>
         <span class="hint tight">낮은 단계부터 배포합니다. 가장 낮은 단계는 한 대씩 나가므로 시험 서버를 두세요</span>
-        <div class="stack" data-for="linux"${kind === "iis" ? " hidden" : ""}>
+        <div class="stack" data-for="linux"${area(kind) === "linux" ? "" : " hidden"}>
           ${field("cert_path", "인증서 경로 (fullchain)", params.cert_path ?? "", { extra: ' placeholder="/etc/nginx/ssl/site.fullchain.pem"' })}
           ${field("key_path", "개인키 경로", params.key_path ?? "", { extra: ' placeholder="/etc/nginx/ssl/site.key"', hint: `<details><summary>쓸 수 있는 경로</summary><span class="mono">${f.cert_dirs.map(esc).join("<br>")}</span><br>${f.path_rules.map(esc).join("<br>")}</details>` })}
           <label class="field"><span class="lab">설정 검사 명령</span><select class="in mono" name="cert_test_cmd">${pick.cert_test_cmd}</select></label>
           ${field("cert_service", "reload할 서비스", params.cert_service ?? "", { extra: ' list="services" placeholder="비우면 유형 기본값"' })}<datalist id="services">${[...new Set(Object.values(f.services).flat())].map(x => `<option value="${esc(x)}"></option>`).join("")}</datalist></div>
         <div class="stack" data-for="iis"${kind === "iis" ? "" : " hidden"}>${field("iis_site", "IIS 사이트 이름", params.iis_site ?? "", { mono: false, extra: ' placeholder="Default Web Site"' })}<label class="check"><input type="checkbox" name="pfx_legacy"${params.pfx_legacy ? " checked" : ""}><span>Windows Server 2016 이하<small>구형 PFX 암호화를 씁니다</small></span></label></div>
+        <div class="stack" data-for="script"${kind === "script" ? "" : " hidden"}>
+          <label class="field"><span class="lab">스크립트</span><select class="in" name="script"><option value="">고르세요</option>${params.script && !f.scripts.some(s => s.name === params.script) ? `<option value="${esc(params.script)}" selected>${esc(params.script)} (${f.scripts_problem ? "읽을 수 없음" : "폴더에 없음"})</option>` : ""}${f.scripts.map(s => `<option value="${esc(s.name)}"${s.name === params.script ? " selected" : ""}>${esc(s.title)}</option>`).join("")}</select><span class="hint">${f.scripts_problem ? `<span class="bad">${esc(f.scripts_problem)}</span>` : f.scripts.length ? "허브 서버의 scripts 폴더에 있는 파일입니다" : "허브 서버의 scripts 폴더에 .sh 파일이 없습니다"}</span></label>
+          <div class="stack" id="script-fields">${scriptFields(params.script, params.values)}</div></div>
         <label class="check"><input type="checkbox" name="enabled"${!t || t.enabled ? " checked" : ""}><span>배포에 포함</span></label>
       </form><div class="form-foot" id="p-foot">${formFoot()}</div>`;
   }
@@ -704,37 +780,63 @@
     if (p.id && !c) return `<div class="p-head"><div class="p-top">${closeBtn("양식")}</div><h2>접속 계정을 찾을 수 없습니다</h2></div>`;
     const ssh = !c || c.kind === "ssh";
     return `<div class="p-head"><div class="p-top"><h2>${c ? "접속 계정 고치기" : "접속 계정 추가"}</h2>${closeBtn("양식")}</div><p class="p-meta">${c ? `<span class="mono">${esc(c.name)}</span>, ${KIND[c.kind] ?? esc(c.kind)}, 대상 ${c.used}대가 사용` : "배포 대상에서 고를 수 있게 됩니다"}</p></div>
-      <form id="cred-form" class="p-body form" novalidate autocomplete="off" data-draft="cred:${p.id ?? "new"}"><div class="form-err" id="form-err" role="alert"></div>
+      <form id="cred-form" class="p-body form" novalidate autocomplete="off" data-draft="cred:${p.id ? `${p.id}:${esc(p.name)}` : "new"}"><div class="form-err" id="form-err" role="alert"></div>
         ${c ? "" : `${field("name", "이름", "", { extra: ' maxlength="64"', hint: "대상을 등록할 때 고르는 이름. 나중에 바꿀 수 없습니다" })}<fieldset class="field"><legend>종류</legend><div class="opts">${Object.entries(KIND).map(([k, l]) => `<label><input type="radio" name="kind" value="${k}"${k === "ssh" ? " checked" : ""}><span>${l}</span></label>`).join("")}</div></fieldset>`}
-        ${field("username", "계정", c?.username ?? "", { extra: ' maxlength="128"', hint: "Windows 도메인 계정은 user@domain 형식" })}
-        <label class="field"><span class="lab">${c ? "새 암호" : "암호"}</span><input class="in" type="password" name="secret" autocomplete="new-password"><span class="hint" data-kind-hint>${c ? "비우면 지금 암호를 그대로 둡니다" : "SSH는 sudo 암호입니다. 암호 없는 sudo면 비워 두세요"}</span></label>
+        ${c?.kind === "script" ? "" : field("username", "계정", c?.username ?? "", { extra: ' maxlength="128"', hint: "Windows 도메인 계정은 user@domain 형식" })}
+        <label class="field"><span class="lab">${c ? "새 암호" : "암호"}</span><input class="in" type="password" name="secret" autocomplete="new-password"><span class="hint" data-kind-hint>${c ? "비우면 지금 암호를 그대로 둡니다" : SECRET_HINT.ssh}</span></label>
         ${c && ssh && c.has_secret ? '<label class="check"><input type="checkbox" name="clear_secret"><span>저장한 암호 지우기<small>암호 없는 sudo로 접속합니다</small></span></label>' : ""}
       </form><div class="form-foot" id="p-foot">${formFoot()}</div>`;
   }
   // 저장 양식의 아래 줄. 삭제는 한 번 더 묻는다
   function formFoot() {
     const p = state.panel, t = p.mode === "target-form" ? target(p.id) : null, c = p.mode === "cred" ? credential(p.id) : null, id = t ? `del-target:${t.id}` : c ? `del-cred:${c.id}` : "";
-    if (id && state.ask === id) return askBox(id, `<span class="mono">${esc((t ?? c).name)}</span>을(를) 삭제합니다. 되돌릴 수 없습니다.${t ? " 배포 기록과 서버의 인증서는 그대로 남습니다." : ""}`, "삭제");
+    if (id && state.ask === id) return askBox(id, `<span class="mono">${esc(p.name)}</span>을(를) 삭제합니다. 되돌릴 수 없습니다.${t ? " 배포 기록과 서버의 인증서는 그대로 남습니다." : ""}`, "삭제");
     return `${id ? `<button type="button" class="btn quiet" data-act="ask" data-v="${id}" data-k="ask:del"${c?.used ? ` disabled title="대상 ${c.used}대가 쓰고 있어 삭제할 수 없습니다"` : ""}>삭제</button>` : ""}<button type="button" class="btn" data-act="cancel" data-k="cancel">취소</button><button type="submit" form="${p.mode === "cred" ? "cred-form" : "target-form"}" class="btn primary" data-k="go">저장</button>`;
   }
 
   /* ---------- 패널 ---------- */
-  const PANELS = { cert: certPanel, deploy: deployPanel, upload: uploadPanel, target: targetPanel, "target-form": targetForm, csv: csvPanel, cred: credPanel };
-  const LIVE = ["cert", "deploy", "target"]; // 자료가 바뀌면 다시 그리는 패널. 적는 양식은 건드리지 않는다
-  const NAMES = { cert: "인증서 상세", deploy: "인증서 배포", upload: "새 인증서 업로드", target: "배포 대상 상세", "target-form": "배포 대상 양식", csv: "CSV 가져오기", cred: "접속 계정 양식" };
-  function keepDraft() {
-    const f = $("#panel form[data-draft]"); if (!f) return;
-    state.drafts[f.dataset.draft] = [...f.elements].filter(e => e.name && e.type !== "password" && e.type !== "file").map(e => [e.name, e.type, e.value, e.checked]);
+  const PANELS = { cert: certPanel, deploy: deployPanel, upload: uploadPanel, target: targetPanel, "target-form": targetForm, csv: csvPanel, cred: credPanel, script: scriptPanel };
+  const LIVE = ["cert", "deploy", "target", "script"]; // 자료가 바뀌면 다시 그리는 패널. 적는 양식은 건드리지 않는다
+  const NAMES = { cert: "인증서 상세", deploy: "인증서 배포", upload: "새 인증서 업로드", target: "배포 대상 상세", "target-form": "배포 대상 양식", csv: "CSV 가져오기", cred: "접속 계정 양식", script: "배포 스크립트 상세" };
+  // 적다 만 양식. 사람이 바꾼 칸만 남긴다: 다시 열 때 나머지 칸은 그사이 바뀐 지금 설정으로 보인다
+  const draftForm = () => $("#panel form[data-draft]");
+  function formValues(form) {
+    const out = {};
+    for (const e of form.elements) if (e.name && !["password", "file"].includes(e.type) && (e.type !== "radio" || e.checked)) out[e.name] = e.type === "checkbox" ? e.checked : e.value;
+    return out;
   }
-  function fillDraft() {
-    const f = $("#panel form[data-draft]"), d = f && state.drafts[f.dataset.draft]; if (!d) return;
-    const kind = d.find(([n, t, , on]) => n === "type" && t === "radio" && on)?.[2]; if (kind) setType(f, kind);
-    for (const [name, type, value, on] of d) for (const e of f.elements) if (e.name === name) { if (type === "radio" || type === "checkbox") { if (e.value === value) e.checked = on; } else e.value = value; }
+  function keepDraft() { // 입력할 때만 부른다. 열고 닫을 때 부르면 취소한 내용이 되살아난다
+    const f = draftForm(), p = state.panel; if (!f || !p?.base) return;
+    const changed = Object.entries(formValues(f)).filter(([k, v]) => p.base[k] !== v);
+    p.typed = true;
+    if (changed.length) state.drafts[f.dataset.draft] = Object.fromEntries(changed); else dropDraft();
+  }
+  function dropDraft() { const f = draftForm(); if (f) delete state.drafts[f.dataset.draft]; }
+  function fillDraft(p) {
+    const f = draftForm(); if (!f) return;
+    p.base = formValues(f);
+    const d = state.drafts[f.dataset.draft]; if (!d) return;
+    if (d.type) setType(f, d.type);
+    if (d.kind) setKind(f, d.kind);
+    const values = Object.entries(d).filter(([k]) => k.startsWith("p:")).map(([k, v]) => [k.slice(2), v]);
+    if (d.script !== undefined || values.length) $("#script-fields", f).innerHTML = scriptFields(d.script ?? f.elements.script.value, { ...target(p.id)?.params.values, ...Object.fromEntries(values) });
+    for (const e of f.elements) if (e.name in d) {
+      if (e.type === "radio") e.checked = e.value === d[e.name]; else if (e.type === "checkbox") e.checked = d[e.name];
+      else { e.value = d[e.name]; if (e.selectedIndex === -1) e.selectedIndex = 0; } // 그사이 지워진 항목이다
+    }
+    if (!p.typed) $("#form-err", f).insertAdjacentHTML("afterend", note("", "지난번에 적다 만 내용입니다. 취소를 누르면 지워집니다"));
+  }
+  function setKind(form, kind) {
+    $("[data-kind-hint]", form).textContent = SECRET_HINT[kind];
+    form.elements.username.closest("label").hidden = kind === "script";
   }
   function setType(form, kind) {
-    const pick = typeFields(kind, form.elements.credential.value, "");
+    // 접속 계정: 접속 방법이 같으면 고른 그대로 두고, 달라지면 저장된 것으로 돌아간다. 명령: 원래 유형이면 저장된 것
+    const t = target(state.panel.id), win = k => k === "iis", same = win(form.dataset.type ?? t?.type) === win(kind);
+    form.dataset.type = kind;
+    const pick = typeFields(kind, same ? form.elements.credential.value : t?.credential, t?.type === kind ? t.params.cert_test_cmd : "");
     for (const [name, html] of Object.entries(pick)) form.elements[name].innerHTML = html;
-    for (const b of $$("[data-for]", form)) b.hidden = (b.dataset.for === "iis") !== (kind === "iis");
+    for (const b of $$("[data-for]", form)) b.hidden = b.dataset.for !== area(kind);
   }
   let lastPanel = "", clearTimer;
   const nearEnd = t => t.scrollHeight - t.scrollTop - t.clientHeight < 40;
@@ -747,22 +849,23 @@
     const key = panelKey(p), same = key === lastPanel, t0 = $("#term"), stick = !t0 || !same || nearEnd(t0), top = t0?.scrollTop;
     el.setAttribute("aria-label", NAMES[p.mode]);
     paint(el, PANELS[p.mode](p, lastPanel && !same));
-    fillDraft();
+    fillDraft(p);
     const t = $("#term"); if (t && !p.raw) t.scrollTop = stick ? t.scrollHeight : top;
     lastPanel = key;
   }
   function open(p, focus) {
-    keepDraft(); state.ask = null; userMenu(false);
+    state.ask = null; userMenu(false);
     state.panel = p; renderPanel(); markSelected(); renderNotices(); reread();
     if (focus) $(focus, $("#panel"))?.focus({ preventScroll: true });
   }
   const keepTab = mode => state.panel?.mode === mode ? state.panel.tab : "info";
   // 행의 data-open: "cert:3", "run:5", "target:2", "cred:1"
   function openRow(what) {
-    const [kind, raw] = what.split(":"), id = Number(raw);
+    const kind = what.split(":", 1)[0], raw = what.slice(kind.length + 1), id = Number(raw);
     if (kind === "cert") open({ mode: "cert", id, tab: keepTab("cert") });
     if (kind === "target") open({ mode: "target", id, tab: keepTab("target") });
-    if (kind === "cred") open({ mode: "cred", id }, "[name=username]");
+    if (kind === "cred") open({ mode: "cred", id, name: credential(id)?.name }, "[name=username], [name=secret]");
+    if (kind === "script") open({ mode: "script", id: raw });
     if (kind === "run") openRun(id);
   }
   async function openRun(id, raw = null) {
@@ -779,13 +882,12 @@
   }
   // 승인 대기 줄은 그 배포를 보고 있으면 숨긴다. 줄만 다시 그려 목록은 건드리지 않는다
   function renderNotices() {
-    const old = $("#view .notices"), html = notices();
+    const old = $("#notices"), html = notices();
     if (old) old.outerHTML = html; else if (html) $("#view").insertAdjacentHTML("afterbegin", html);
   }
-  function closePanel(keep = true) {
+  function closePanel() {
     const p = state.panel, inside = $("#panel").contains(document.activeElement), row = $("#view tr.is-sel [data-act=open]");
     if (!p) return;
-    if (keep) keepDraft();
     state.panel = null; state.ask = null; renderPanel(); markSelected(); renderNotices();
     if (inside) (row ?? $(`[data-k="${{ upload: "upload", csv: "csv", "target-form": "add-target", cred: "add-cred" }[p.mode]}"]`) ?? $("#view")).focus({ preventScroll: true });
   }
@@ -795,6 +897,7 @@
   let held = false, waitingFor = null;
   const selecting = () => { const s = getSelection(); return !s.isCollapsed && [$("#view"), $("#panel")].some(e => e.contains(s.anchorNode)); };
   function refresh(panel = false) {
+    if (!hub.on) return; // 처음 그리는 것은 start() 가 한다. 주소의 #화면 과 남은 안내를 그때 읽는다
     if (held || selecting()) { waitingFor = { panel: panel || !!waitingFor?.panel }; return; }
     if (panel && LIVE.includes(state.panel?.mode)) renderPanel();
     renderView(); renderNav(); renderHealth(); markSelected();
@@ -867,31 +970,34 @@
       return once(`retry:${id}`, async () => { const out = await send(`/deployments/${id}/retry`, fields); if (!out.ok) return tell(out); const n = numberIn(out.location); toast(spoken(out) || `배포 #${n} 시작`); await openRun(n); schedule(); });
     },
     "target-form"(form) {
-      const p = state.panel, t = p.id ? target(p.id) : null, fields = [...new FormData(form)];
-      if (t) fields.push(["orig_name", t.name]);
+      const p = state.panel, all = [...new FormData(form)], fields = all.filter(([k]) => !k.startsWith("p:"));
+      const values = all.filter(([k, v]) => k.startsWith("p:") && v.trim()).map(([k, v]) => [k.slice(2), v.trim()]);
+      if (values.some(([, v]) => v.includes(";"))) { formError(form, "스크립트에 넘기는 값에 ; 을 쓸 수 없습니다"); return; } // 허브가 값을 나누는 글자다
+      fields.push(["script_params", values.map(v => v.join("=")).join(";")]);
+      if (p.id) fields.push(["orig_name", p.name]); // 연 때의 이름. 그사이 이름이 바뀌었거나 다른 대상이 됐으면 허브가 거부한다
       const name = form.elements.name.value.trim();
       if (!name) { formError(form, "이름을 입력하세요"); form.elements.name.focus(); return; }
-      return submit(form, p.id ? `/targets/${p.id}/edit` : "/targets/new", fields, false, (out, here) => { toast(`${name} 저장함${t ? "" : ". 점검하면 지금 쓰는 인증서가 보입니다"}`, { dot: "ok" }); const saved = hub.s.targets.find(x => x.name === name); if (here) saved ? open({ mode: "target", id: saved.id, tab: "info" }, '[data-k="edit"]') : closePanel(false); });
+      return submit(form, p.id ? `/targets/${p.id}/edit` : "/targets/new", fields, false, (out, here) => { toast(`${name} 저장함${p.id ? "" : ". 점검하면 지금 쓰는 인증서가 보입니다"}`, { dot: "ok" }); const saved = hub.s.targets.find(x => x.name === name); if (here) saved ? open({ mode: "target", id: saved.id, tab: "info" }, '[data-k="edit"]') : closePanel(); });
     },
     "csv-form"(form) {
       const file = new FormData(form).get("csv");
       if (!file?.name) return formError(form, "CSV 파일을 고르세요");
       if (file.size > hub.s.hub.max_file) return formError(form, `파일은 ${hub.s.hub.max_file / 1048576}MB까지입니다`);
-      return submit(form, "/targets/import", [["csv", file]], true, (out, here) => { tell(out); if (here) closePanel(false); });
+      return submit(form, "/targets/import", [["csv", file]], true, (out, here) => { tell(out); if (here) closePanel(); });
     },
     "cred-form"(form) {
-      const p = state.panel, c = p.id ? credential(p.id) : null, fields = [...new FormData(form)].filter(([k]) => k !== "clear_secret");
-      if (c) fields.push(["name", c.name]);
+      const p = state.panel, fields = [...new FormData(form)].filter(([k]) => k !== "clear_secret");
+      if (p.id) fields.push(["name", p.name]);
       if (form.elements.clear_secret?.checked) fields.push(["clear_secret", "on"]);
-      const name = c?.name ?? form.elements.name.value.trim();
-      return submit(form, p.id ? `/credentials/${p.id}/edit` : "/credentials/new", fields, false, (out, here) => { tell(out, `${name} 저장함`); if (here) closePanel(false); reread(); });
+      const name = p.name ?? form.elements.name.value.trim();
+      return submit(form, p.id ? `/credentials/${p.id}/edit` : "/credentials/new", fields, false, (out, here) => { tell(out, `${name} 저장함`); if (here) closePanel(); reread(); });
     },
   };
   const DO = {
     cancel: id => once(`dep:${id}`, async () => tell(await send(`/deployments/${id}/cancel`))),
     continue: id => once(`dep:${id}`, async () => { const h = data(`/api/deployments/${id}`)?.hold; if (h) tell(await send(`/deployments/${id}/continue`, [["hold", h.token]])); }),
-    "del-target": id => once(`t:${id}`, async () => { const t = target(id), out = await send(`/targets/${id}/delete`, [["name", t.name]]); tell(out, `${t.name} 삭제함`); if (out.ok) { delete state.drafts[`target:${id}`]; closePanel(false); } else renderFoot(); }),
-    "del-cred": id => once(`c:${id}`, async () => { const c = credential(id), out = await send(`/credentials/${id}/delete`, [["name", c.name]]); tell(out, `${c.name} 삭제함`); if (out.ok) { delete state.drafts[`cred:${id}`]; closePanel(false); reread(); } else renderFoot(); }),
+    "del-target": id => once(`t:${id}`, async () => { const p = state.panel, out = await send(`/targets/${id}/delete`, [["name", p.name]]); tell(out, `${p.name} 삭제함`); if (!out.ok) renderFoot(); else if (state.panel === p) { dropDraft(); closePanel(); } }),
+    "del-cred": id => once(`c:${id}`, async () => { const p = state.panel, out = await send(`/credentials/${id}/delete`, [["name", p.name]]); tell(out, `${p.name} 삭제함`); if (!out.ok) renderFoot(); else if (state.panel === p) { dropDraft(); closePanel(); } reread(); }),
   };
   const renderFoot = () => { if ($("#p-foot")) paint($("#p-foot"), formFoot()); };
   const renderAsk = () => LIVE.includes(state.panel?.mode) ? renderPanel() : renderFoot();
@@ -912,7 +1018,7 @@
     const [what, raw] = v.split(":"), id = Number(raw), ver = version(id) ?? data(`/api/versions/${id}`), p = state.panel;
     if (what === "log") return ["로그", timeline(data(`/api/deployments/${runOf(p)}`)).map(l => `${ymd(l.at)} ${hms(l.at)} ${LV[l.lv].padEnd(4)} ${l.m}`).join("\n")];
     if (what === "raw") return ["로그", data(rawURL(p)) ?? ""];
-    return { cn: () => [ver.cn, ver.cn], fp: () => ["지문", ver.fp], sha1: () => ["Windows 지문", data(`/api/versions/${id}`).thumb_sha1], serial: () => ["시리얼 번호", ver.serial], tfp: () => ["지문", target(id).fp] }[what]();
+    return { cn: () => [ver.cn, ver.cn], script: () => ["스크립트", script(raw).content], fp: () => ["지문", ver.fp], sha1: () => ["Windows 지문", data(`/api/versions/${id}`).thumb_sha1], serial: () => ["시리얼 번호", ver.serial], tfp: () => ["지문", target(id).fp] }[what]();
   }
   async function targetFormData() { // 고를 수 있는 접속 계정과 허용 목록. 열 때마다 새로 읽는다
     const p = state.panel;
@@ -924,13 +1030,14 @@
     open: el => openRow(el.closest("[data-open]").dataset.open),
     view: el => openRow(el.dataset.v),
     "open-cert": el => { goView("certs"); open({ mode: "cert", id: Number(el.dataset.v), tab: "info" }, '[data-k="close"]'); },
+    "open-script": el => { goView("scripts"); open({ mode: "script", id: el.dataset.v }, '[data-k="close"]'); },
     "go-target": el => { goView("targets"); open({ mode: "target", id: Number(el.dataset.v), tab: "info" }, '[data-k="close"]'); },
     close: () => closePanel(),
-    cancel: () => { const f = $("#panel form[data-draft]"), p = state.panel; if (f) delete state.drafts[f.dataset.draft]; if (p.mode === "deploy") open({ mode: "cert", id: p.id, tab: "info" }, '[data-k="deploy"]'); else if (p.mode === "target-form" && p.id && target(p.id)) open({ mode: "target", id: p.id, tab: "info" }, '[data-k="edit"]'); else closePanel(false); },
+    cancel: () => { const p = state.panel; dropDraft(); if (p.mode === "deploy") open({ mode: "cert", id: p.id, tab: "info" }, '[data-k="deploy"]'); else if (p.mode === "target-form" && p.id && target(p.id)) open({ mode: "target", id: p.id, tab: "info" }, '[data-k="edit"]'); else closePanel(); },
     upload: () => open({ mode: "upload", how: "pem" }, "[name=cert]"),
     deploy: el => open({ mode: "deploy", id: Number(el.dataset.v), form: { scope: pool().length ? "all" : "selected", picked: new Set(), approval: hub.s.hub.approval } }, '[data-k="scope:all"]'),
     "add-target": () => { open({ mode: "target-form", id: null }, "[name=name]"); targetFormData(); },
-    "edit-target": el => { open({ mode: "target-form", id: Number(el.dataset.v) }, "[name=name]"); targetFormData(); },
+    "edit-target": el => { const id = Number(el.dataset.v); open({ mode: "target-form", id, name: target(id)?.name }, "[name=name]"); targetFormData(); },
     csv: () => { open({ mode: "csv" }, "[name=csv]"); if (!hub.form) targetFormData(); },
     "add-cred": () => open({ mode: "cred", id: null }, "[name=name]"),
     enabled: el => { const t = target(Number(el.dataset.v)); return once(`t:${t.id}`, async () => {
@@ -945,7 +1052,8 @@
     more: () => once("more", async () => { const r = await (await call(`/api/deployments?page=${Math.floor(hub.deps.size / 50) + 1}`)).json(); for (const d of r.rows) if (!hub.deps.has(d.id)) hub.deps.set(d.id, d); renderView(); }),
     tab: el => { const p = state.panel; p.tab = el.dataset.v; p.raw = null; state.ask = null; renderPanel(); renderNotices(); $(`[data-k="tab:${el.dataset.v}"]`).focus(); markSelected(); reread(); },
     run: el => { Object.assign(state.panel, { run: Number(el.dataset.v), raw: null }); state.ask = null; renderPanel(); markSelected(); renderNotices(); reread(); },
-    raw: el => { const from = state.panel.raw; state.panel.raw = Number(el.dataset.v) || null; renderPanel(); reread(); if (!el.dataset.v) $(`[data-k="raw:${from}"]`)?.focus({ preventScroll: true }); else { $("#p-body").scrollTo({ top: 0 }); $('[data-k="raw:back"]').focus({ preventScroll: true }); } },
+    raw: el => { const p = state.panel, from = p.raw; p.run = runOf(p); p.raw = Number(el.dataset.v) || null; // 보는 동안 새 배포가 생겨도 이 배포의 로그에 머문다
+      renderPanel(); reread(); if (!el.dataset.v) $(`[data-k="raw:${from}"]`)?.focus({ preventScroll: true }); else { $("#p-body").scrollTo({ top: 0 }); $('[data-k="raw:back"]').focus({ preventScroll: true }); } },
     "show-run": async el => { $("#toast").classList.remove("on"); await openRun(Number(el.dataset.v), Number(el.dataset.raw) || null); $('[data-k="tab:log"]')?.focus({ preventScroll: true }); },
     ask: el => { state.ask = el.dataset.v; renderAsk(); $('[data-k="ask-no"]')?.focus(); },
     "ask-no": () => { const [what] = state.ask.split(":"); state.ask = null; renderAsk(); $(`[data-k="ask:${what.startsWith("del") ? "del" : what}"]`)?.focus(); },
@@ -997,7 +1105,11 @@
     if (form?.id === "retry") { state.retry[el.name] = el.checked; renderPanel(); }
     if (form?.id === "upload" && el.name === "how") { p.how = el.value; for (const b of $$("[data-how]", form)) b.hidden = b.dataset.how !== el.value; formError(form, ""); }
     if (form?.id === "target-form" && el.name === "type") { setType(form, el.value); keepDraft(); }
-    if (form?.id === "cred-form" && el.name === "kind") $("[data-kind-hint]", form).textContent = el.value === "ssh" ? "SSH는 sudo 암호입니다. 암호 없는 sudo면 비워 두세요" : "WinRM은 암호가 꼭 필요합니다";
+    if (form?.id === "target-form" && el.name === "script") {
+      const kept = Object.fromEntries([...new FormData(form)].filter(([k]) => k.startsWith("p:")).map(([k, v]) => [k.slice(2), v]));
+      $("#script-fields", form).innerHTML = scriptFields(el.value, carried(el.value, kept, target(p.id)?.params)); keepDraft();
+    }
+    if (form?.id === "cred-form" && el.name === "kind") setKind(form, el.value);
   });
   document.addEventListener("keydown", e => {
     if (e.isComposing || !hub.s) return;
@@ -1042,13 +1154,14 @@
   addEventListener("hashchange", () => { if (hub.s) route(); });
   addEventListener("resize", () => placeThumbs(document));
   document.fonts.ready.then(() => placeThumbs(document));
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && !hub.out) tick(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); }); // 다른 탭에서 다시 로그인하고 돌아온 때도 여기서 풀린다
 
   // 날이 바뀌면 남은 날을 다시 센다 (자료가 그대로면 저절로는 다시 그리지 않는다)
   let hour = "";
   setInterval(() => { const h = hms(now()).slice(0, 2); if (hub.s && hour && h !== hour) refresh(true); hour = h; }, 3e4);
 
   function start() {
+    hub.on = true;
     const v = location.hash.slice(1); if (views().includes(v)) state.view = v;
     renderUser(); renderNav(); renderView(); renderHealth(); reread();
     const said = JSON.parse(document.body.dataset.flashes || "[]"); // 기존 화면이나 로그인에서 남긴 안내

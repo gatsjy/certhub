@@ -13,7 +13,8 @@
   </form>
   <p class="hint">CSV 첫 줄(열 이름): <span class="mono">{{ csv_columns }}</span><br>
   같은 이름이 있으면 수정하고, 없으면 추가한다. 한 줄이라도 틀리면 전체를 저장하지 않는다.
-  credential 열에는 접속 계정의 이름을 적는다.</p>
+  credential 열에는 접속 계정의 이름을 적는다. 유형이 script 면 script 열에 스크립트 파일 이름, script_params 열에
+  <span class="mono">이름=값;이름=값</span> 을 적는다 (암호는 접속 계정에 넣어 둔 '스크립트 암호'의 이름).</p>
   {% if policy is defined %}
   <p class="hint">nginx·apache 대상의 규칙 (화면에서 추가할 때와 같다. 목록은 허브 서버 관리자가 .env 로 늘린다):<br>
   cert_test_cmd 는 비우거나(유형 기본값) 아래 명령 가운데 하나를 글자 그대로 적는다.
@@ -45,6 +46,7 @@
       {% set p = params_by_id.get(t.id, {}) if params_by_id is defined else {} %}
       <span class="mono">
       {% if t.type == 'iis' %}사이트: {{ p.iis_site }}{% if p.pfx_legacy %} (구형 PFX){% endif %}
+      {% elif t.type == 'script' %}스크립트: {{ p.script }}{% for k, v in (p.get('values') or {}).items() if v %}<br>{{ k }}: {{ v }}{% endfor %}
       {% else %}{{ p.cert_path }}<br>{{ p.key_path }}<br>검사: {{ p.cert_test_cmd }} · 서비스: {{ p.cert_service }}{% endif %}
       </span>
       {% set found = problems.get(t.id, []) if problems is defined else [] %}

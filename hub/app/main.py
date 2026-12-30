@@ -76,7 +76,8 @@ CREDENTIAL_USERNAME_MAX = 128
 # SSH 접속 계정에 쓰지 못하는 글자 (공백·제어 문자도). 최신 OpenSSH 는 User 값의 %토큰과 ${환경 변수}를 풀고,
 # Ansible 은 -o User="..." 로 넘겨 따옴표·역슬래시가 값을 깨뜨린다. 도메인 계정은 user@domain 형식을 쓴다.
 _SSH_USER_FORBIDDEN = frozenset('$%"\\`')
-_WINRM_SECRET_REQUIRED = "WinRM 계정은 암호가 필요하다."
+_SECRET_REQUIRED = {"winrm": "WinRM 계정은 암호가 필요하다.", "script": "스크립트 암호는 암호가 필요하다."}
+CREDENTIAL_KINDS = ("ssh", "winrm", "script")
 
 # 한 묶음에 동시에 배포하는 대상 수의 상한 (CERTHUB_BATCH_SIZE). 대상 1대마다 프로세스·스레드가 약 10개
 # 늘고 ssh 연결 유지 프로세스가 60초 남는다. 컨테이너 한도(pids_limit 512)에 닿으면 플레이북 도중 새 프로세스를
@@ -977,6 +978,13 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 - 라우트 목록
                     f"접속 계정 '{cred.name}' 의 종류가 맞지 않다 ({expected} 필요)"
                 )
             cred_id = cred.id
+        for name in sorted(target_rules.script_secrets(cleaned["type"], cleaned["params"], policy)):
+            kind = sess.scalar(select(Credential.kind).where(Credential.name == name))
+            if kind != "script":
+                raise target_rules.TargetError(
+                    f"스크립트 암호를 찾을 수 없다: {target_rules._shown(name)}. 관리자가 접속 계정 화면에 "
+                    "종류 '스크립트 암호'로 넣은 이름이어야 한다"
+                )
         identity = (cleaned["name"], cleaned["host"], cleaned["port"])
         if (target.name, target.host, target.port) != identity:
             # 이름이나 주소가 바뀌면 지난 점검 결과는 옛 대상의 것이다. 비우고, 다시 점검할 때까지
@@ -1011,7 +1019,7 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 - 라우트 목록
             creds = sess.scalars(select(Credential).order_by(Credential.name)).all()
             return _render(
                 request, "target_form.html", target=None, params={}, creds=creds,
-                policy=policy, current_cmd="", legacy_cmd="",
+                policy=policy, current_cmd="", legacy_cmd="", scripts=policy.all_scripts(), scripts_problem=policy.scripts_problem(), script_params="",
             )
 
     # /targets/new 다음에 둔다 (먼저 두면 'new' 가 번호 자리로 가 422 가 된다)
@@ -1046,6 +1054,7 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 - 라우트 목록
             return _render(
                 request, "target_form.html", target=target, params=params or {}, creds=creds,
                 policy=policy, problems=target_rules.target_violations(target, policy),
+                scripts=policy.all_scripts(), scripts_problem=policy.scripts_problem(), script_params=target_rules.script_text(params),
                 **target_rules.command_choice(target.type, params, policy),
             )
 
@@ -1208,8 +1217,10 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 - 라우트 목록
         """접속 계정의 계정·암호 입력 검사 (추가와 고치기가 같이 쓴다). 맞으면 None, 틀리면 안내 문구.
 
         길이 검사는 각 라우트가 먼저 한다 (추가는 이름과 함께 알린다). 여기서는 SSH 계정에 쓰지 못하는 글자와
-        Ansible 템플릿 시작('{{', '{%')을 거른다.
+        Ansible 템플릿 시작('{{', '{%')을 거른다. 스크립트 암호는 계정이 없고 파일로만 보내므로 템플릿이 되지 않는다.
         """
+        if kind == "script":
+            return None if secret.isprintable() else "암호에 제어 문자를 쓸 수 없다."
         if kind == "ssh" and any(
             c in _SSH_USER_FORBIDDEN or c.isspace() or not c.isprintable() for c in username
         ):
@@ -1241,8 +1252,13 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 - 라우트 목록
         kind = str(form.get("kind") or "")
         username = str(form.get("username") or "").strip()
         secret = str(form.get("secret") or "")
-        if not name or not username or kind not in ("ssh", "winrm"):
+        if kind == "script":
+            username = ""  # 접속하는 계정이 아니라 배포 스크립트에 넘기는 암호다
+        if not name or kind not in CREDENTIAL_KINDS or not (username or kind == "script"):
             _flash(request, "error", "이름, 종류, 계정은 필수다.")
+            return _redirect("/credentials")
+        if kind == "script" and not target_rules.valid_secret_name(name):
+            _flash(request, "error", "스크립트 암호의 이름에는 ';' 와 '=' 를 쓸 수 없다.")
             return _redirect("/credentials")
         if len(name) > CREDENTIAL_NAME_MAX or len(username) > CREDENTIAL_USERNAME_MAX:
             _flash(request, "error", f"이름은 {CREDENTIAL_NAME_MAX}자, 계정은 {CREDENTIAL_USERNAME_MAX}자까지다.")
@@ -1251,8 +1267,8 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 - 라우트 목록
         if problem:
             _flash(request, "error", problem)
             return _redirect("/credentials")
-        if kind == "winrm" and not secret:
-            _flash(request, "error", _WINRM_SECRET_REQUIRED)
+        if kind in _SECRET_REQUIRED and not secret:
+            _flash(request, "error", _SECRET_REQUIRED[kind])
             return _redirect("/credentials")
         if not await run_in_threadpool(_store_credential, name, kind, username, secret, user["username"]):
             _flash(request, "error", "같은 이름의 접속 계정이 이미 있다.")
@@ -1264,7 +1280,7 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 - 라우트 목록
         """접속 계정의 계정·암호를 고친다. (이름, 바뀐 항목)을 돌려준다 (스레드에서 실행).
 
         종류와 이름은 바꾸지 않는다. 암호 칸이 비면 지금 암호를 둔다. clear 는 SSH 의 '암호 지우기'(암호 없는 sudo)다.
-        WinRM 은 암호가 늘 있어야 한다 (추가와 같다). 화면에 보였던 이름(shown)과 지금 이름이 다르면 TargetError
+        WinRM 과 스크립트 암호는 암호가 늘 있어야 한다 (추가와 같다). 화면에 보였던 이름(shown)과 지금 이름이 다르면 TargetError
         (삭제와 같은 까닭). 입력이 틀려도 TargetError. 감사 기록에는 바뀐 항목 이름(username, secret)만 남긴다.
         배포 중이어도 고칠 수 있다: 대상마다 플레이북을 띄울 때 접속 계정을 읽으므로 그다음 대상부터 새 값을 쓴다.
         """
@@ -1273,7 +1289,9 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 - 라우트 목록
             if cred is None:
                 raise HTTPException(404)
             target_rules.check_shown_name(cred.name, shown, what="접속 계정")
-            if not username:
+            if cred.kind == "script":
+                username = ""
+            elif not username:
                 raise target_rules.TargetError("계정은 필수다.")
             if len(username) > CREDENTIAL_USERNAME_MAX:
                 raise target_rules.TargetError(f"계정은 {CREDENTIAL_USERNAME_MAX}자까지다.")
@@ -1282,8 +1300,8 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 - 라우트 목록
                 raise target_rules.TargetError(problem)
             if clear and secret:
                 raise target_rules.TargetError("새 암호를 넣으면서 암호 지우기를 함께 고를 수 없다.")
-            if cred.kind == "winrm" and (clear or not (secret or cred.secret_enc)):
-                raise target_rules.TargetError(_WINRM_SECRET_REQUIRED)
+            if cred.kind in _SECRET_REQUIRED and (clear or not (secret or cred.secret_enc)):
+                raise target_rules.TargetError(_SECRET_REQUIRED[cred.kind])
             changed = []
             if username != cred.username:
                 cred.username = username
@@ -1331,6 +1349,8 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 - 라우트 목록
             in_use = sess.scalar(
                 select(func.count()).select_from(Target).where(Target.credential_id == cred_id)
             )
+            if cred is not None and cred.kind == "script":
+                in_use = listing.script_use(sess, policy)[1][cred.name]
             if not in_use and cred is not None:
                 db.audit(sess, username, "credential.delete", cred.name)
                 sess.delete(cred)

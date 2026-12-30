@@ -15,7 +15,7 @@ from conftest import Pki, key_pem, pem
 JSON = {"Accept": "application/json"}
 NGINX = {"type": "nginx", "cert_path": "/etc/nginx/ssl/a.pem", "key_path": "/etc/nginx/ssl/a.key", "enabled": "on"}
 STATIC = Path(main.__file__).parent / "static"
-READS = ("/api/state", "/api/deployments", "/api/alerts", "/api/audit", "/api/target-form", "/api/credentials")
+READS = ("/api/state", "/api/deployments", "/api/alerts", "/api/audit", "/api/target-form", "/api/credentials", "/api/scripts")
 
 
 def token(session) -> str:
@@ -75,7 +75,7 @@ def test_api_without_login_is_401_json(make_session, path):
 
 
 @pytest.mark.parametrize("role, refused", [
-    ("admin", set()), ("operator", {"/api/credentials"}), ("viewer", {"/api/credentials", "/api/target-form"}),
+    ("admin", set()), ("operator", {"/api/credentials"}), ("viewer", {"/api/credentials", "/api/target-form", "/api/scripts"}),
 ])
 def test_api_roles(make_session, role, refused):
     client = make_session(role).client
