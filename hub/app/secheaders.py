@@ -30,6 +30,9 @@ CONTENT_SECURITY_POLICY = "; ".join((
 # 관리 콘솔(첫 화면 /)만: 스크립트가 허브의 /api 를 읽고(connect-src) 허브에 둔 글꼴을 쓴다(font-src). 나머지는 같다.
 CONSOLE_CONTENT_SECURITY_POLICY = CONTENT_SECURITY_POLICY + "; connect-src 'self'; font-src 'self'"
 
+# 로그인 화면: 콘솔과 같은 글꼴을 쓰도록 허브에 둔 글꼴만 더 연다.
+LOGIN_CONTENT_SECURITY_POLICY = CONTENT_SECURITY_POLICY + "; font-src 'self'"
+
 SECURITY_HEADERS = (
     ("content-security-policy", CONTENT_SECURITY_POLICY),
     ("x-frame-options", "DENY"),

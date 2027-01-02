@@ -1,0 +1,72 @@
+/* 서버: 목록과 옆 상세, 추가와 수정, CSV 가져오기.
+   목록은 위에 상태 글자 탭 한 줄, 그 아래 검색과 고르기 칸 한 줄. 표의 왼쪽은 서버가 무엇인지, 오른쪽은 벗어난 것뿐이다. 정상인 줄의 오른쪽은 비어 있다. */
+
+/* ---------- 거르기 ---------- */
+.sv-tabs { margin-bottom: 16px; }
+.sv-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; } .sv-tools input[type=search] { flex: 0 1 224px; min-width: 160px; } .sv-toggle { display: none; } .sv-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.sv-tools select { field-sizing: content; max-width: 176px; border-color: var(--edge); color: var(--ink-2); text-overflow: ellipsis; transition: border-color var(--ease), color var(--ease); } .sv-tools select:hover { border-color: var(--line); color: var(--ink); } .sv-tools select.on { border-color: var(--ink-2); color: var(--ink); font-weight: 500; }
+.sv-clear { display: inline-flex; align-items: center; min-height: 32px; padding: 0 8px; } .sv-end { display: flex; gap: 8px; margin-left: auto; }
+
+/* ---------- 표 ---------- */
+.sv-list { min-width: 0; container: sv / inline-size; }
+.sv-list .tbl { table-layout: fixed; } .sv-list .tbl :is(th, td) { overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; white-space: nowrap; }
+.sv-list .tbl tbody tr:not(.grp) > * { padding-block: 8px; } .sv-list td { color: var(--ink-2); } .sv-list td.w-state { color: var(--ink); } .sv-list tr.out > *, .sv-list tr.out .bad { color: var(--ink-3); } .sv-list tr.out .bad { font-weight: 400; } .sv-list td .near { color: var(--ink); font-weight: 400; } .sv-list [data-row]:hover { text-decoration-thickness: 1px; }
+/* 묶음의 머리는 표 머리 밑에 붙어 남는다. 긴 단계를 훑는 동안에도 어느 단계인지 보인다 */
+.sv-list .tbl .grp > th { position: sticky; top: 101px; z-index: 3; padding: 24px 0 8px; background: var(--ground); font-weight: 400; } .sv-list .tbl tbody:first-of-type .grp > th { padding-top: 16px; }
+.sv-list .grp > th > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; } .sv-list .grp b { font-weight: 600; } .sv-list .grp p { color: var(--ink-3); font-size: var(--t5); } .sv-list .grp p :is(.mono, .soft) { color: inherit; } .sv-list .grp .cert { margin-left: auto; } .sv-list .grp .near { color: var(--ink); } .sv-list .grp a { color: var(--ink); font-weight: 500; text-decoration-color: var(--edge); text-underline-offset: 4px; }
+.sv-list thead .mono { color: var(--ink-3); } .sv-list .sort .i { vertical-align: -3px; }
+/* 글자 단추: 보이는 크기는 그대로, 누르는 높이만 32px 이상 */
+:is(.sv-list .sort, .sv-now, .sv-scan, .csv-copy .copy, .sv-bar .link, #detail .copy, .sv-page .copy, .csv-line .copy) { padding-block: 8px; margin-block: -8px; } .tf-stages .link { min-height: 32px; }
+/* 붙어 있는 머리 밑으로 지나가는 줄의 면이 양옆 8px 로 새지 않게 한다 */
+.sv-list thead th:is(:first-child, :last-child)::before, .sv-list .grp > th::before { content: ""; position: absolute; inset: 0 -8px; z-index: -1; background: var(--ground); } .sv-list thead th, .sv-list .tbl .grp > th { overflow: visible; }
+
+.sv-list .w-name { width: 23%; } .w-stage { width: 8%; } .w-addr { width: 13%; } .w-type { width: 9%; } .w-cred { width: 13%; } .w-state { width: 13%; } .w-cert { width: 8%; } .w-expiry { width: 17%; } .w-checked { width: 14%; }
+@container sv (max-width: 1035px) { .sv-list .w-name { width: 28%; } .w-stage { width: 9%; } .w-addr { width: 17%; } .w-type { width: 11%; } .w-state { width: 17%; } .w-cert { width: 9%; } .w-expiry { width: 23%; } .w-checked { width: 18%; } }
+
+/* 여러 대 선택: 줄 아무 데나 누르면 고른다 */
+.picking label { display: inline-flex; gap: 12px; align-items: baseline; cursor: pointer; } .picking label input { transform: translateY(2px); } .picking tr:not(.grp) { position: relative; } .picking tr:not(.grp) label::after { content: ""; position: absolute; inset: 0; } .picking tr:is(:hover, :has(:checked)):not(.grp) { background: var(--sheet); } .picking input { scroll-margin: 176px 0 120px; } .picking .grp b { margin-left: 0; }
+.sv-bar { margin-top: 16px; } .sv-bar .say b { font-weight: 600; } .sv-bar .links { gap: 16px; } .sv-bar .note ul { margin-top: 4px; } .sv-names { max-height: 30vh; margin-bottom: 8px; overflow: auto; color: var(--ink); } .sv-bar .ask-b p + p { margin-top: 4px; }
+
+/* ---------- 상세 ---------- */
+.sv-page { max-width: 640px; } .sv-page .lead { margin-bottom: 16px; }
+:is(#detail, .sv-page) :is(h1, h2) { overflow-wrap: anywhere; } #detail { padding-top: 16px; } #detail > header { margin-bottom: 12px; } :is(#detail, .sv-page) :is(.facts, .sv-say, .sv-note, .under) a { text-decoration-color: var(--edge); text-underline-offset: 4px; } :is(#detail, .sv-page) :is(.facts, .sv-say, .sv-note, .under) a:hover { text-decoration-color: currentColor; } #detail > header h2 { flex: 1; min-width: 0; } #detail > header p { flex: 1 0 100%; margin-top: 4px; color: var(--ink-2); } #detail .sfx, .sv-page .sfx { color: var(--ink-3); }
+.sv-say { color: var(--ink-2); } .sv-say .st { color: var(--ink); font-weight: 600; } .sv-say .st:is(.st-other, .st-down, .st-rule, .st-expired) { color: var(--fault); } .sv-say p + p { margin-top: 4px; } .sv-raw code { color: var(--ink-3); overflow-wrap: anywhere; }
+.sv-note, .sv-act { margin-top: 16px; } .sv-note ul { margin-top: 4px; } .sv-note p { margin-top: 4px; } .sv-act .under { margin-top: 8px; }
+.sv-page section > h3 { margin: 32px 0 8px; } :is(#detail, .sv-page) .facts { grid-template-columns: 88px minmax(0, 1fr); } .sv-scan { margin-left: 8px; } .sv-alert { display: block; }
+.sv-past { table-layout: fixed; } .sv-past :is(th, td) { white-space: nowrap; } .tbl.sv-past tbody :is(th, td) { padding-block: 8px; } .sv-past :is(th, td):nth-child(1) { width: 18%; } .sv-past :is(th, td):nth-child(2) { width: 20%; } .sv-past :is(th, td):nth-child(3) { width: 18%; }
+:is(.sv-more, .tf-rules, .csv-eg) > summary { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; color: var(--ink-2); font-weight: 500; list-style: none; cursor: pointer; transition: color var(--ease); } :is(.sv-more, .tf-rules, .csv-eg) > summary::-webkit-details-marker { display: none; } :is(.sv-more, .tf-rules, .csv-eg) > summary:hover { color: var(--ink); } :is(.sv-more, .tf-rules, .csv-eg):not([open]) > summary .i:last-child, :is(.sv-more, .tf-rules, .csv-eg)[open] > summary .i:first-child { display: none; } .sv-more { margin-top: 8px; } .sv-more .tbl { margin-top: 8px; } .sv-more thead { display: none; }
+
+/* ---------- 양식 ---------- */
+.sv-form { max-width: 560px; } .tf > .sec:first-child { margin-top: 0; } .tf .sec > h2 { margin-bottom: 16px; } .tf-news:not(:empty) { margin-bottom: 32px; }
+.tf-pair { display: grid; grid-template-columns: minmax(0, 1fr) 112px; gap: 16px; } .tf-pair input { width: 100%; } .tf .help:empty { display: none; } .tf .help code { color: var(--ink-2); } .tf .help.in { padding-left: 24px; }
+.tf legend { margin-bottom: 4px; padding: 0; } .tf-types { display: flex; flex-wrap: wrap; gap: 0 24px; } .tf-types label { align-items: center; min-height: 32px; cursor: pointer; } .tf-types .check input { transform: none; } .tf label.check { cursor: pointer; }
+.tf-rules ul { margin-top: 8px; color: var(--ink-2); } .tf-rules li { padding: 4px 0; } .tf-rules ul:not(.mono) { font-size: var(--t5); }
+.tf-stages { margin-top: 8px; } .tf-stages li { display: grid; grid-template-columns: 48px 40px minmax(0, 1fr); gap: 16px; align-items: center; min-height: 32px; } .tf-stages li > span:nth-child(2) { color: var(--ink-2); text-align: right; }
+.tf-err { color: var(--fault); font-size: var(--t5); } .tf .form-err:not(:empty) { margin-top: 32px; }
+.tf-foot { margin-top: 48px; } .tf-del { margin-left: auto; } .tf-clash { margin: 8px 0 12px; } .tf-clash tbody :is(th, td) { overflow-wrap: anywhere; }
+
+/* ---------- CSV ---------- */
+.csv-form { max-width: 560px; margin-bottom: 24px; gap: 0; } .csv-form .form-err:not(:empty) { margin-top: 16px; } .csv-result { max-width: 560px; margin-bottom: 32px; }
+.csv-line { margin-bottom: 24px; } .csv-line b { font-weight: 500; } .csv-line .copy { margin-left: 8px; } .csv-line code { display: block; margin-top: 4px; color: var(--ink-2); overflow-wrap: anywhere; }
+.csv-cols { table-layout: fixed; } .csv-cols tbody :is(th, td) { padding-block: 8px; } .csv-cols td { color: var(--ink-2); } .csv-cols code { overflow-wrap: anywhere; } .csv-cols th:nth-child(1) { width: 16%; } .csv-cols th:nth-child(2) { width: 38%; } .csv-cols th:nth-child(3) { width: 14%; }
+.csv-eg { margin-top: 24px; } .csv-eg .csv-line { margin: 16px 0 0; } .csv-copy { margin-top: 16px; }
+
+/* ---------- 폭 ---------- */
+@media (max-width: 1099px) { .sv-list .tbl thead.stick th { top: 0; } .sv-list .tbl .grp > th { top: 37px; } }
+@media (max-width: 900px) {
+  .sv-tools input[type=search] { flex: 1 1 160px; } .sv-toggle { display: inline-flex; } .sv-filters { display: none; order: 1; flex: 1 0 100%; } .sv-open .sv-filters { display: flex; }
+}
+@media (max-width: 720px) {
+  .sv-tools { margin-bottom: 8px; } .sv-tools input[type=search] { width: auto; min-width: 0; } .sv-end { order: 2; margin: 0; } .sv-clear { order: 3; margin-left: auto; } .sv-tools select { min-height: 40px; }
+  /* 한 줄에 이름과 상태. 벗어난 서버만 둘째 줄이 생긴다 */
+  .sv-list .tbl tbody tr:not(.grp) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; padding: 12px 0; } .sv-list .tbl tbody tr:not(.grp) > * { width: auto; overflow: hidden; } .sv-list .tbl tbody th { overflow: visible; }
+  .sv-list .tbl td:is(.w-state, .w-stage) { text-align: right !important; } .sv-list .tbl td.w-note { display: block; grid-column: 1; color: var(--ink-3); font-size: var(--t5); } .sv-list .tbl td.w-checked { text-align: right !important; font-size: var(--t5); }
+  .sv-list .tbl tr.grp { display: block; padding: 24px 0 8px; } .sv-list .tbl .grp > th { position: static; display: block; } .sv-list :is(thead th, .grp > th)::before { display: none !important; } .sv-list .grp .cert { margin-left: 0; flex: 1 0 100%; }
+  /* 정렬 단추는 눈에 보이지 않지만 키보드로 닿는다. 닿으면 보인다 */
+  .sv-list .tbl thead:focus-within { position: static; display: block; width: auto; height: auto; overflow: visible; clip-path: none; } .sv-list thead:focus-within tr { display: flex; flex-wrap: wrap; gap: 8px 16px; } .sv-list thead:focus-within th { display: none; width: auto; } .sv-list thead:focus-within th:has(.sort) { display: block; position: static; }
+  .picking tr:not(.grp) { padding-block: 12px; }
+  .sv-past tbody tr { display: grid; grid-template-columns: 48px 64px 48px minmax(0, 1fr); gap: 0 8px; padding: 8px 0; } .sv-past tbody :is(th, td) { width: auto !important; } .sv-past td:last-child { text-align: right !important; }
+  .csv-cols tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; } .csv-cols tbody :is(th, td) { width: auto !important; } .csv-cols td:nth-child(2) { grid-area: 2 / 1 / 3 / -1; } .csv-cols td:nth-child(3) { grid-area: 1 / 2; font-size: var(--t5); } .csv-cols td:nth-child(4) { grid-area: 3 / 1 / 4 / -1; }
+  .tf-del { flex: 1 0 100%; margin: 16px 0 0; }
+}
+@media (forced-colors: active) { .picking tr:has(:checked):not(.grp) { outline: 1px solid Highlight; } }

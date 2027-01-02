@@ -1,0 +1,31 @@
+/* 현황. 왼쪽 넓은 단에 제목, 단계 표, 확인 필요, 최근 배포. 오른쪽 좁은 단에 만료와 점검.
+   상자는 지금 멈춰 있거나 도는 단계의 펼친 줄 하나뿐이다. 나머지는 여백과 줄 사이 헤어라인으로만 나눈다. */
+.home { display: grid; grid-template-columns: minmax(0, 1fr) 272px; gap: 64px; align-items: start; } .home.one { display: block; max-width: 800px; }
+.home .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; } .home .top > .btn { margin-top: 4px; }
+.home .meta { margin-top: 4px; color: var(--ink-2); } .home a { text-decoration: none; } .home :is(.meta, .under, dd, .cap p, .list) a:hover { text-decoration: underline; }
+.home .body > .note { margin-top: 24px; }
+
+/* ---------- 표 ---------- */
+.home .only-s { display: none; }
+.home .tbl { table-layout: fixed; } .home .tbl :is(th, td) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .home .tbl a:hover { text-decoration: none; }
+.home .care th:nth-child(1) { width: 24%; } .home .care th:nth-child(2) { width: 16%; } .home .care th:nth-child(4) { width: 12%; } .home .care th:nth-child(5) { width: 17%; }
+.home .recent th:nth-child(1) { width: 12%; } .home .recent th:nth-child(2) { width: 24%; } .home .recent th:nth-child(3) { width: 16%; } .home .recent th:nth-child(5) { width: 20%; } .home .tbl .bad { font-weight: 500; }
+
+/* ---------- 오른쪽 단 ---------- */
+.home > aside { display: grid; gap: 48px; padding-top: 8px; }
+.home .list { margin-top: 4px; } .home .list p { line-height: 1.55; } .home .end a { color: var(--ink-2); font-size: var(--t5); }
+.home .kv { margin-top: 8px; } .home .kv > div { display: flex; justify-content: space-between; gap: 16px; padding: 4px 0; } .home .kv dt { color: var(--ink-3); } .home .scan { margin-top: 12px; }
+
+/* ---------- 처음 쓸 때 ---------- */
+.home .setup .act { display: flex; align-items: center; gap: 8px 12px; }
+.home .setup { margin-top: 32px; border-top: 1px solid var(--hair); } .home .setup li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 16px; align-items: start; padding: 24px 0; border-bottom: 1px solid var(--hair); } .home .setup .no { color: var(--ink-3); line-height: 24px; } .home .setup .now .no { color: var(--ink); font-weight: 600; }
+.home .setup h2 { line-height: 24px; } .home .setup .mute { font-size: var(--t5); } .home .setup .done h2 { color: var(--ink-3); font-weight: 500; } .home .setup .done p { color: var(--ink-3); } .home .setup .act { flex-wrap: nowrap; }
+
+@media (max-width: 1099px) { .home { grid-template-columns: minmax(0, 1fr) 240px; gap: 48px; } }
+@media (max-width: 900px) { .home { grid-template-columns: minmax(0, 1fr); } .home > aside { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px; padding-top: 0; } }
+@media (max-width: 720px) {
+  .home > aside { grid-template-columns: minmax(0, 1fr); } .home .top { flex-wrap: wrap; }
+  .home .tbl tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; padding: 12px 0; } .home .tbl tbody :is(th, td) { width: auto !important; } .home .tbl tbody td:nth-child(2) { text-align: right !important; } .home .tbl tbody :is(td:nth-child(3), td:nth-child(4)) { font-size: var(--t5); color: var(--ink-3); } .home .care tbody :is(td:nth-child(4), td:nth-child(5)) { font-size: var(--t5); } .home .care tbody td:nth-child(4) { text-align: right !important; } .home .care tbody td:nth-child(5) { display: none; } .home .recent tbody td:nth-child(3) { display: none; } .home .recent tbody td:nth-child(5) { text-align: right !important; font-size: var(--t5); }
+  .home .only-s { display: inline; }
+  .home .setup li { grid-template-columns: 16px minmax(0, 1fr); } .home .setup .act { grid-column: 2; }
+}

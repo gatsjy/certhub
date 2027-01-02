@@ -1,15 +1,18 @@
 {% extends "base.html" %}
 {% block title %}로그인 - 인증서 배포 허브{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/fonts.css"><link rel="stylesheet" href="/static/login.css">{% endblock %}
+{% block page %}login{% endblock %}
+{# base.html 은 안내를 본문 앞에 그린다. 여기서는 제목 아래에 두고 소리로 읽히게, 칸과 이어지게 따로 그린다 #}
+{% set said = flashes %}{% set flashes = [] %}
 {% block content %}
-<div class="card login-card">
-  <h1>로그인</h1>
-  <form method="post" action="/login" autocomplete="off">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label for="username">계정</label>
-    <input type="text" id="username" name="username" required autofocus>
-    <label for="password">암호</label>
-    <input type="password" id="password" name="password" required>
-    <p><button class="primary">로그인</button></p>
-  </form>
-</div>
+<h1>로그인</h1>
+{% if said %}<div id="said" role="alert">{% for kind, text in said %}<div class="flash {{ kind }}">{{ text }}</div>{% endfor %}</div>{% endif %}
+<form method="post" action="/login" autocomplete="off">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="username">계정</label>
+  <input type="text" id="username" name="username" autocapitalize="none" spellcheck="false" required autofocus{% if said %} aria-describedby="said"{% endif %}>
+  <label for="password">암호</label>
+  <input type="password" id="password" name="password" required{% if said %} aria-describedby="said"{% endif %}>
+  <p><button class="primary">로그인</button></p>
+</form>
 {% endblock %}

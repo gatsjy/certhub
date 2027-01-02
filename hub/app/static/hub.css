@@ -47,7 +47,6 @@ form.inline { display:inline; }
 .w760 { max-width:760px; }
 .card.alert-card { border-color:#f0a9a9; }
 .card.hold-card { border-color:#e8c37a; }
-.card.login-card { max-width:380px; margin:60px auto; }
 p.note { margin:8px 0 0; }
 label.plain { font-weight:400; }
 details.cred-edit { display:inline-block; vertical-align:top; margin-right:6px; }

@@ -37,7 +37,7 @@ from . import targets as target_rules
 from .bodylimit import BODY_LIMIT_PATTERNS, BODY_LIMITS, FORM_BODY_LIMIT, BodyLimitMiddleware, size_text
 from .certs import MAX_UPLOAD_BYTES, CertError, cert_names, names_cover, parse_upload
 from .config import Settings, load_settings
-from .secheaders import SecurityHeadersMiddleware
+from .secheaders import LOGIN_CONTENT_SECURITY_POLICY, SecurityHeadersMiddleware
 from .timefmt import fmt
 from .models import (
     ROLES, Alert, CertVersion, Credential, Deployment, DeploymentResult, Target, User, utcnow,
@@ -108,6 +108,13 @@ _STATIC_TYPES = {
     "hub.css": "text/css; charset=utf-8", "hub.js": "text/javascript; charset=utf-8",
     # 관리 콘솔 (첫 화면. console.py)
     "console.css": "text/css; charset=utf-8", "console.js": "text/javascript; charset=utf-8",
+    "console-core.js": "text/javascript; charset=utf-8",
+    "console-home.css": "text/css; charset=utf-8", "console-home.js": "text/javascript; charset=utf-8",
+    "console-deploy.css": "text/css; charset=utf-8", "console-deploy.js": "text/javascript; charset=utf-8",
+    "console-certs.css": "text/css; charset=utf-8", "console-certs.js": "text/javascript; charset=utf-8",
+    "console-targets.css": "text/css; charset=utf-8", "console-targets.js": "text/javascript; charset=utf-8",
+    "console-admin.css": "text/css; charset=utf-8", "console-admin.js": "text/javascript; charset=utf-8",
+    "login.css": "text/css; charset=utf-8",
     "icon.svg": "image/svg+xml", "select.svg": "image/svg+xml",
 }
 
@@ -538,7 +545,9 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 - 라우트 목록
 
     @app.get("/login")
     def login_form(request: Request):
-        return _render(request, "login.html")
+        page = _render(request, "login.html")
+        page.headers["Content-Security-Policy"] = LOGIN_CONTENT_SECURITY_POLICY
+        return page
 
     @app.post("/login")
     async def login(request: Request):
@@ -553,7 +562,7 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 - 라우트 목록
                 await asyncio.sleep(LOGIN_FAIL_DELAY)
         if who is None:
             auth.drop_login(request.session)  # 실패하면 이 브라우저에 남아 있던 로그인도 끝낸다
-            _flash(request, "error", "계정 또는 암호가 맞지 않다.")
+            _flash(request, "error", "계정 또는 암호가 맞지 않습니다.")
             return _redirect("/login")
         request.session.clear()
         auth.start_session(request.session, *who)

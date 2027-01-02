@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="/static/hub.css">
 <script src="/static/hub.js" defer></script>
 </head>
-<body>
+<body class="{% block page %}{% endblock %}">
 <header>
   <span class="brand">인증서 배포 허브</span>
   {% if user %}

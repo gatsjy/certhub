@@ -113,7 +113,7 @@ class JsonReplyMiddleware:
 # ---------- 글꼴 (있을 때만) ----------
 
 FONT_DIR = Path(__file__).parent / "static" / "fonts"
-# 글꼴 파일은 함께 배포하지 않는다. 이 이름으로 static/fonts/ 에 두면 다음 시작부터 쓴다. 없으면 PC 의 글꼴로 보인다.
+# 이 이름으로 static/fonts/ 에 두면 다음 시작부터 쓴다. 없으면 PC 의 글꼴로 보인다. git 에는 올리지 않는다 (fonts/README.txt).
 _FONTS = (
     ("Pretendard Variable", "45 920", ("Pretendard Variable",), "PretendardVariable.woff2"),
     ("JetBrains Mono", "100 800", ("JetBrains Mono", "JetBrainsMono-Regular"), "JetBrainsMono-Regular.woff2"),

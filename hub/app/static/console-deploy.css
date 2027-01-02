@@ -1,0 +1,53 @@
+/* certhub.knuh 관리 콘솔: 배포 목록과 배포 한 건. 선택자는 모두 dp- 로 시작하거나 .dp 안에 있다.
+   배포 한 건은 현황과 같은 단계 표(console.css 의 .stages)를 쓴다. 여기에는 펼친 단계 안의 배치와 표의 폭만 둔다. */
+
+/* ---------- 목록 ---------- */
+.dp-live { display: flex; align-items: center; justify-content: space-between; gap: 8px 24px; margin-bottom: 24px; padding: 12px 16px; cursor: pointer; } .dp-live .name { margin-right: 24px; font-weight: 600; text-decoration: none; } .dp-live:hover .name { text-decoration: underline; } .dp-live b { font-weight: 600; } .dp-live .btn { flex: none; }
+.dp-list .tbl { table-layout: fixed; } .dp-list .tbl :is(th, td) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .dp-list .tbl a { text-decoration: none; }
+.dp-list th:nth-child(1) { width: 6%; } .dp-list th:nth-child(2) { width: 12%; } .dp-list th:nth-child(3) { width: 20%; } .dp-list th:nth-child(4) { width: 12%; } .dp-list th:nth-child(5) { width: 16%; } .dp-list th:nth-child(6) { width: 12%; } .dp-list th:nth-child(7) { width: 13%; }
+.dp-more { display: flex; align-items: center; gap: 12px; }
+
+/* ---------- 배포 한 건: 틀 ---------- */
+:is(.dp, .dp-lead) a:not(.btn, .link) { text-decoration: none; } .dp :is(dd, li, .under, .cap p) a:not(.btn, .row):hover, .dp-lead a:hover { text-decoration: underline; }
+.dp-m { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
+.dp .stages { margin-top: 0; } .dp .stage.open:not(:has(.detail)) { padding-bottom: 0; } .dp-body { min-width: 0; } .dp button.link { position: relative; } .dp button.link::after { content: ""; position: absolute; inset: -6px -8px; } .dp .list { margin-top: 4px; }
+.dp-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 16px; margin-bottom: 4px; } .dp-h p { font-size: var(--t5); } .dp-h p > .link { margin-left: 8px; }
+
+/* ---------- 펼친 단계 ---------- */
+.dp .detail > * + * { margin-top: 24px; } .dp .detail > .act { margin-top: 16px; } .dp .detail dd .mute { margin-top: 0; }
+.dp .detail dd.with { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 16px; } .dp .detail dd.with > div { min-width: 0; } .dp .detail dd.with:has(.ask) { display: block; }
+.dp-lines .mute { display: inline !important; margin-left: 4px; }
+.dp .detail .ask, .dp .dock .ask { max-width: none; padding: 0; border: 0; background: none; } .dp .detail dd .ask { padding: 8px 0; }
+.dp :is(.detail, aside) .facts { grid-template-columns: 104px minmax(0, 1fr); } .dp .detail > .facts, .dp .detail section > .facts { margin-top: 0; } .dp .detail > * + .facts { margin-top: 24px; } .dp .ask .facts { margin: 8px 0; } .dp .ask .facts .mute { display: block; }
+.dp-why { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; } .dp-opts { display: flex; flex-wrap: wrap; gap: 8px 24px; } .dp-opts .check { align-items: center; min-height: 36px; } .dp-opts .check input { margin: 0; } .dp .detail > .dp-opts { margin-top: 16px; } .dp .detail > .dp-opts + .act { margin-top: 8px; }
+.dp .order .batch > ul, .dp .order.flat { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
+/* 단추 줄은 펼친 단계의 바닥이다. 길면 화면 아래에 붙어 있다 */
+.dp .stage .dock { margin: 16px -16px -16px; padding: 12px 16px 12px 88px; border-top-color: var(--hair); border-radius: 0 0 var(--r2) var(--r2); background: var(--sheet); } .dp .dock > .stop { margin-left: auto; } .dp .dock > .bad { flex: 1 0 100%; }
+html:has(.dp .dock) .toast { bottom: 96px; }
+
+/* ---------- 서버별 결과 ---------- */
+.dp-rs { table-layout: fixed; } .dp-rs :is(th, td) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .dp-rs tr.on .mute { color: var(--ink-2); }
+.dp .dp-rs thead th:nth-child(1) { width: 24%; } .dp .dp-rs thead th:nth-child(2) { width: 12%; } .dp .dp-rs thead th:nth-child(3) { width: 16%; } .dp .dp-rs thead th:nth-child(4) { width: 18%; } .dp .dp-rs thead th:nth-child(5) { width: 12%; } .dp .dp-rs thead th:nth-child(7) { width: 8%; }
+
+/* ---------- 서버 한 대 ---------- */
+.dp > aside > header { flex-wrap: nowrap; } .dp > aside > header h2 { min-width: 0; } .dp > aside > header { align-items: baseline; } .dp > aside > header .link { flex: none; }
+.dp > aside .dp-name { font-family: var(--mono); font-size: var(--t3); line-height: 1.6; overflow-wrap: anywhere; } .dp > aside > :is(p, dl) + :is(p, dl) { margin-top: 12px; }
+.dp-steps li { display: flex; justify-content: space-between; gap: 16px; padding: 4px 0; } .dp-steps li > span:last-child { flex: none; }
+.dp > aside > .dp-h { margin: 32px 0 8px; } .dp > aside > .dp-h h3 { margin: 0; }
+
+/* ---------- 로그와 진행 기록: 면 하나에 모노스페이스 ---------- */
+.dp-log { max-height: 480px; overflow: auto; padding: 12px 16px; border-radius: var(--r2); background: var(--sheet); font-family: var(--mono); font-size: var(--t5); line-height: 1.6; letter-spacing: -.02em; white-space: pre-wrap; overflow-wrap: anywhere; } .dp-log > span { display: block; } .dp-log .hd { font-weight: 500; } .dp-log > span:not([class]) { color: var(--ink-2); } .dp-log time { margin-right: 12px; color: var(--ink-3); }
+.dp-rec summary { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; cursor: pointer; list-style: none; } .dp-rec summary::-webkit-details-marker { display: none; } .dp-rec summary .more::before { content: "펼치기"; } .dp-rec [open] > summary .more::before { content: "접기"; } .dp-rec summary:hover .more { color: var(--ink); } .dp-rec p { margin: 8px 0; }
+
+/* ---------- 폭 ---------- */
+.dp.beside :is(.c-at, .c-log) { display: none; } .dp.beside .c-took { padding-right: 0; }
+@media (max-width: 1099px) { .dp.split { grid-template-columns: minmax(0, 1fr); gap: 48px; } .dp .stage .dock { padding-left: 80px; } .dp.beside > .dp-body { display: none; } .dp.beside > aside { overflow: visible; scrollbar-gutter: auto; } .dp-list :is(th, td):nth-child(6) { display: none; } .dp-list th:nth-child(3) { width: 24%; } .dp-list th:nth-child(7) { width: 17%; } .dp-list th:nth-child(2) { width: 15%; } }
+@media (min-width: 721px) and (max-width: 899px) { .dp-list :is(th, td):is(:nth-child(4), :nth-child(8)) { display: none; } .dp-list th:nth-child(1) { width: 8%; } .dp-list th:nth-child(2) { width: 18%; } .dp-list th:nth-child(3) { width: 30%; } .dp-list th:nth-child(5) { width: 23%; } .dp-list th:nth-child(7) { width: 21%; } }
+@media (max-width: 720px) {
+  .dp-live { display: block; } .dp-live .name { display: block; margin: 0; } .dp-live .btn { width: 100%; min-height: 44px; margin-top: 12px; }
+  .dp-list .tbl tbody tr, .dp-rs tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; } .dp-list .tbl tbody :is(th, td), .dp-rs tbody :is(th, td) { width: auto !important; } :is(.dp-list, .dp-rs) tbody td:nth-child(2) { text-align: right !important; }
+  .dp-list tbody td:is(:nth-child(3), :nth-child(4), :nth-child(6), :nth-child(8)) { display: none; } .dp-list tbody td:is(:nth-child(5), :nth-child(7)) { font-size: var(--t5); } .dp-list tbody td:nth-child(7) { text-align: right !important; }
+  .dp-rs tbody td:is(:nth-child(3), :nth-child(4)) { font-size: var(--t5); } .dp-rs tbody td:nth-child(4) { grid-column: 2; text-align: right !important; } .dp-rs tbody :is(.c-at, .c-took, .c-log) { display: none; }
+  .dp .stage .dock { padding: 12px 16px; } .dp .dock > .btn { min-height: 44px; } .dp .dock > .btn:not(.stop) { flex: 1 0 auto; } .dp .act > :is(.mute, .dp-opts) { flex: 1 0 100%; } .dp .dock > .say { order: 1; flex: 1 0 100%; } .dp .dock > .stop { margin-left: 0; }
+  .dp :is(.detail, aside) .facts { grid-template-columns: 88px minmax(0, 1fr); } .dp .order .batch > ul { display: flex; flex-wrap: wrap; gap: 4px 16px; } .dp .detail dd.with { display: block; } .dp .detail dd.with > .btn { margin-top: 8px; }
+}
