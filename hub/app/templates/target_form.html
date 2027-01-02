@@ -111,7 +111,7 @@
       <option value="{{ chosen_script }}" selected>{{ chosen_script }} ({{ '읽을 수 없음' if scripts_problem else '폴더에 없음' }})</option>
       {% endif %}
       {% for s in scripts | default([]) %}
-      <option value="{{ s.name }}"{{ ' selected' if s.name == chosen_script }}>{{ s.name }} — {{ s.problem or s.title }}</option>
+      <option value="{{ s.name }}"{{ ' selected' if s.name == chosen_script }}>{{ s.name }} — {{ s.problem or s.title }}{{ '' if s.setting.enabled else ' (사용 안 함)' }}</option>
       {% endfor %}
     </select>
     <label for="script_params">넘길 값 <span class="hint">이름=값;이름=값</span></label>

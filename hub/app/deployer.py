@@ -20,7 +20,7 @@ import yaml
 from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import certs, crypto, db, logsafe
+from . import certs, crypto, db, logsafe, script_settings, scripts
 from . import targets as target_rules
 from .config import Settings
 from .models import (
@@ -489,26 +489,46 @@ def _pin_scripts(sess, settings: Settings, dep_id: int, targets: list[Target]) -
 
     승인 대기에서 이어 갈 때도 부른다: 그사이 파일이 바뀌었으면 DeployError. 옛 내용으로 이어 가면 고친 까닭(대개
     스크립트가 틀렸다)을 무시하게 되고, 새 내용으로 이어 가면 시험 단계에서 확인하지 않은 스크립트가 나간다.
+    관리자가 정한 것(scripts.Setting)도 함께 적는다. 그사이 기본값이 바뀌어 남은 대상에 넘길 값이 달라졌을 때도 같은
+    까닭으로 거부한다. 제한 시간과 기다리는 시간은 바뀌어도 시작할 때의 것으로 이어 간다.
     """
-    policy = target_rules.policy(settings)
+    policy, before = target_rules.policy(settings), _pinned_policy(sess, settings, dep_id)
     pinned = {p.name: p.sha256 for p in sess.scalars(select(DeploymentScript).where(DeploymentScript.deployment_id == dep_id))}
-    for name in sorted({t.params.get("script") for t in targets if t.type == "script"}):
+    users: dict[str, list[Target]] = {}
+    for t in targets:
+        if t.type == "script":
+            users.setdefault(t.params.get("script"), []).append(t)
+    for name in sorted(users):
         script = policy.script(name)
         if script is None or script.problem:  # 규칙 확인(_refuse_rule_violations) 직후에 파일이 바뀌었다
             raise DeployError(f"스크립트 {name} 을 읽을 수 없다. 배포 스크립트 화면을 확인할 것.")
         if name not in pinned:
-            sess.add(DeploymentScript(deployment_id=dep_id, name=name, sha256=script.sha256, content=script.content))
+            sess.add(DeploymentScript(
+                deployment_id=dep_id, name=name, sha256=script.sha256, content=script.content,
+                settings_json=script_settings.pinned_text(script.setting),
+            ))
         elif pinned[name] != script.sha256:
             raise DeployError(
                 f"이 배포를 시작한 뒤 스크립트 {name} 이 바뀌었다. 이 배포를 중단하고 새로 배포할 것 "
                 "(새 배포는 바뀐 스크립트를 가장 낮은 단계부터 다시 시험한다)."
             )
+        elif any(
+            target_rules.script_values(t.params, script) != target_rules.script_values(t.params, before.script(name))
+            for t in users[name]
+        ):
+            raise DeployError(
+                f"이 배포를 시작한 뒤 스크립트 {name} 의 기본값이 바뀌어 남은 대상에 넘길 값이 달라졌다. "
+                "이 배포를 중단하고 새로 배포할 것."
+            )
 
 
 def _pinned_policy(sess, settings: Settings, dep_id: int) -> target_rules.Policy:
-    """배포를 시작할 때 기록한 스크립트만 쓰는 허용 규칙."""
+    """배포를 시작할 때 기록한 스크립트와 설정만 쓰는 허용 규칙."""
     rows = sess.scalars(select(DeploymentScript).where(DeploymentScript.deployment_id == dep_id))
-    return target_rules.pin(target_rules.policy(settings), {row.name: row.content for row in rows})
+    return target_rules.pin(
+        target_rules.policy(settings),
+        {row.name: (row.content, script_settings.from_pinned(row.settings_json)) for row in rows},
+    )
 
 
 def _refuse_rule_violations(settings: Settings, targets: list[Target]) -> None:
@@ -1318,7 +1338,7 @@ def _deploy_one(
         hidden = [cred["secret"]] if cred and cred["secret"] else []
         if run:
             hidden += run["secrets"].values()
-            log = f"[허브] 스크립트 {run['name']} (SHA-256 {run['sha256'][:16]}…)\n{log}"
+            log = f"[허브] 스크립트 {run['name']} (SHA-256 {run['sha256'][:16]}…){_limits_text(run)}\n{log}"
         log = logsafe.sanitize(log, hidden)
 
     fp_after = not_after = None
@@ -1378,7 +1398,16 @@ def _script_run(sess, master_key: bytes, target: Target, policy: target_rules.Po
         return None, problems
     return {
         "name": script.name, "sha256": script.sha256, "content": script.content, "values": values, "secrets": secrets,
+        "run_timeout": script.setting.run_timeout, "verify_wait": script.setting.verify_wait,
     }, []
+
+
+def _limits_text(run: dict) -> str:
+    """관리자가 이 스크립트에 따로 정한 시간. 배포 기록 첫 줄에 남긴다."""
+    return "".join(
+        f", {label} {run[key]}초" for key, label in (("run_timeout", "제한 시간"), ("verify_wait", "새 인증서 대기"))
+        if run.get(key)
+    )
 
 
 # 서버(주소)마다 하나인 잠금. 한 서버에 이름(SNI)이 여럿이면 대상도 여럿이고, 같은 묶음에 들어 동시에 돌 수 있다.
@@ -1458,6 +1487,8 @@ def build_inventory(settings: Settings, snap: dict, cred: dict | None) -> dict:
             # 값만 넣는다. 암호는 인벤토리에도 환경 변수에도 넣지 않고 파일로 보낸다 (_write_bundle)
             hostvars["script_values"] = _UnsafeMap({f"P_{k}": v for k, v in run["values"].items()})
             hostvars["script_secrets"] = _UnsafeList(f"P_{k}_FILE" for k in run["secrets"])
+            if run.get("verify_wait"):
+                hostvars["script_verify_retries"] = math.ceil(run["verify_wait"] / scripts.RETRY_DELAY)
         else:
             for key in ("cert_path", "key_path", "cert_service"):
                 hostvars[key] = params[key]
@@ -1687,6 +1718,7 @@ def _run_ansible(
     key_path: Path,
     workdir: Path,
 ) -> tuple[bool, str]:
+    limit = (snap.get("script") or {}).get("run_timeout") or settings.run_timeout  # 스크립트마다 따로 정할 수 있다
     inventory_path = workdir / f"inventory-{snap['name']}.yml"
     _write_private(inventory_path, inventory_yaml(settings, snap, cred).encode("utf-8"))
     bundle = None
@@ -1729,12 +1761,12 @@ def _run_ansible(
         with proc:  # 나갈 때 출력 통로를 닫고 프로세스를 거둔다
             try:
                 try:
-                    out, err = proc.communicate(timeout=settings.run_timeout)
+                    out, err = proc.communicate(timeout=limit)
                 except subprocess.TimeoutExpired:
                     _kill_playbook(proc)
                     out, err = _output_after_kill(proc)
                     return False, (
-                        f"제한 시간({settings.run_timeout}초) 초과."
+                        f"제한 시간({limit}초) 초과."
                         f"{' ' + _check_note(snap) if snap['type'] == 'script' else ''}\n"
                         f"{_output_text(out)}{_output_text(err)}"
                     )

@@ -140,7 +140,7 @@ def test_failed_login_logs_out_current_user(make_session):
     resp = admin.login("admin", "wrong-password")
     assert resp.headers["location"] == "/login"
     assert not logged_in(admin)
-    assert "계정 또는 암호가 맞지 않다." in admin.client.get("/login").text
+    assert "계정 또는 암호가 맞지 않습니다." in admin.client.get("/login").text
     # 다른 계정으로 실패해도 지금 로그인은 끊긴다
     other = make_session("admin")
     other.login("operator", "wrong-password")
@@ -208,7 +208,7 @@ def test_disable_user_cuts_off_and_blocks_login(make_session, settings, monkeypa
     resp = anon.login("operator", make_session.passwords["operator"])
     assert time.monotonic() - started >= 0.3
     assert resp.headers["location"] == "/login" and len(calls) == 1
-    assert "계정 또는 암호가 맞지 않다." in anon.client.get("/login").text
+    assert "계정 또는 암호가 맞지 않습니다." in anon.client.get("/login").text
     assert audits("login.fail")[-1] == ("operator", "사용 중지된 계정")
     assert audits("user.disable") == [("cli", "operator")]
 

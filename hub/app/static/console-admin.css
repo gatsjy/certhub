@@ -1,0 +1,74 @@
+/* 알림, 감사 기록, 접속 계정, 배포 스크립트.
+   알림과 스크립트 상세는 두 단(.split), 접속 계정은 목록과 옆 상세(.beside), 감사 기록은 한 단이다.
+   링크는 현황처럼 밑줄 없이 두고 가리킬 때만 긋는다. */
+
+/* ---------- 함께 쓰는 조각 ---------- */
+:is(.mon, .scr) a:not(.btn), .creds a:not(.btn), .tbl:is(.audit, .scripts) a { text-decoration: none; } :is(.mon, .scr) a:not(.btn):hover, .creds a:not(.btn, .shut):hover, .tbl:is(.audit, .scripts) a:hover { text-decoration: underline; text-decoration-thickness: 1px; }
+.adm-kv > div { display: flex; justify-content: space-between; gap: 16px; padding: 4px 0; } .adm-kv dt { flex: none; color: var(--ink-3); } .adm-kv dd { min-width: 0; text-align: right; }
+.cap + .adm-kv { margin-top: 8px; } .adm-kv ~ .acts { margin-top: 12px; } .adm-kv + .under { margin-top: 8px; }
+.adm-fold { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; margin: -4px 0; color: var(--ink); text-decoration: none; } .adm-fold .i { color: var(--ink-3); } .adm-fold:hover .i { color: var(--ink); }
+.adm-srv { display: grid; grid-template-columns: repeat(auto-fill, minmax(144px, 1fr)); gap: 4px 16px; } .adm-srv li { min-width: 0; }
+.adm-why { display: block; color: var(--ink-2); } .adm-more { margin-top: 16px; }
+:is(.mon, .scr) .body > .note { margin-bottom: 24px; } :is(.mon, .scr) .body > .note:has(+ .note) { margin-bottom: 0; } .note + .tbl.scripts { margin-top: 24px; }
+.tbl .used .n { display: inline-block; min-width: 40px; margin-right: 4px; }
+
+/* ---------- 알림 ---------- */
+.mon .tools { margin-bottom: 32px; } .mon .body section > .cap { margin-bottom: 12px; }
+.tbl:is(.alerts, .audit) tr:has(+ .in) > * { border-bottom-color: transparent; } .alerts tr.in > td { padding-top: 0; } .alerts .ago { margin-left: 8px; } .alerts .fact { margin-right: 4px; }
+.test-said { margin-top: 12px; }
+
+/* ---------- 감사 기록 ---------- */
+.adm-who { width: 160px; text-overflow: ellipsis; }
+.adm-ticks { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 4px 16px; color: var(--ink-3); }
+.audit tbody th { font-weight: 400; } .audit .at { color: var(--ink-3); } .audit tr.in > td { padding-top: 0; }
+.audit .grp > th { padding-top: 32px; border-bottom-color: var(--hair); font-weight: 600; } .audit tbody:first-of-type .grp > th { padding-top: 16px; } .audit .grp span .bad { font-weight: 500; }
+
+/* ---------- 접속 계정 ---------- */
+.creds.open .many { display: none; }
+.creds .shut { display: inline-flex; align-items: center; min-height: 32px; color: var(--ink-3); text-decoration: none; } .creds .shut:hover { color: var(--ink); }
+.creds aside > .adm-kv { margin-bottom: 24px; } .creds .adm-kv dt { width: 72px; } .creds .adm-kv > div { justify-content: flex-start; } .creds .adm-kv dd { text-align: left; }
+.creds .form { max-width: 480px; } .creds :is(.help, .err):empty { display: none; } .creds .err { color: var(--fault); font-size: var(--t5); font-weight: 500; } .creds legend { padding: 0; } .creds .check { min-height: 32px; padding: 4px 0; }
+.creds :is(.form-err, #cred-draft) > .note { margin-bottom: 16px; } .creds .del { margin-top: 32px; } .creds .del .under { margin-top: 8px; }
+
+/* ---------- 배포 스크립트 ---------- */
+.scripts .file { display: block; }
+.tbl.params th { white-space: normal; } .scr .about { max-width: 640px; color: var(--ink-2); } .scr .params th .mute { display: block; font-size: var(--t5); }
+.params .was { display: block; }
+.adm-set { max-width: 560px; } .adm-form > .sec:first-of-type { margin-top: 0; } .adm-form .err { color: var(--fault); font-size: var(--t5); } .adm-form .err:empty { display: none; } .adm-form .help.in { padding-left: 24px; } .adm-form .help code { color: var(--ink-2); } .adm-form .check { cursor: pointer; }
+.sf-num { display: flex; align-items: center; gap: 8px; } .sf-news:not(:empty) { margin-bottom: 32px; } .adm-form .form-err:not(:empty) { margin-top: 32px; } .sf-foot { margin-top: 48px; } .sf-foot .under { margin-top: 8px; }
+.scr .code { overflow-x: auto; padding: 16px 0; border-radius: var(--r2); background: var(--sheet); line-height: 1.6; white-space: pre; tab-size: 4; counter-reset: ln; }
+.scr .ln::before { counter-increment: ln; content: counter(ln); position: sticky; left: 0; display: inline-block; width: 56px; padding-right: 16px; background: var(--sheet); color: var(--ink-3); text-align: right; } .scr .cm { color: var(--ink-3); }
+.scr .copy { display: inline-flex; align-items: center; min-height: 32px; margin: -4px 0; color: var(--ink-3); font-size: var(--t5); text-decoration: none; } .scr .copy:hover { color: var(--ink); }
+
+/* ---------- 폭 ---------- */
+@media (min-width: 901px) { .split:is(.mon, .scr) > aside { padding-top: 8px; } }
+@media (min-width: 721px) {
+  .tbl:is(.alerts, .audit, .cred, .scripts, .params) { table-layout: fixed; }
+  .tbl.alerts th:nth-child(1) { width: 16%; } .tbl.alerts th:nth-child(2) { width: 24%; } .tbl.alerts th:nth-child(4) { width: 22%; } .tbl.sent th:nth-child(5) { width: 16%; }
+  .tbl.past th:nth-child(4), .tbl.past th:nth-child(5) { width: 19%; } .tbl.past.sent :is(th:nth-child(4), th:nth-child(5)) { width: 13%; } .tbl.past.sent th:nth-child(6) { width: 16%; }
+  .tbl.audit th:nth-child(1) { width: 104px; } .tbl.audit th:nth-child(2) { width: 160px; } .tbl.audit th:nth-child(3) { width: 208px; }
+  .tbl.cred th:nth-child(1) { width: 18%; } .tbl.cred th:nth-child(2) { width: 12%; } .tbl.cred th:nth-child(3) { width: 26%; } .tbl.cred th:nth-child(4) { width: 10%; } .tbl.cred :is(.acc, .used), .tbl.scripts .used { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .creds.open .tbl.cred th:nth-child(1) { width: 24%; } .creds.open .tbl.cred th:nth-child(2) { width: 18%; } .creds.open .tbl.cred th:nth-child(3) { width: 32%; }
+  .tbl.scripts th:nth-child(1) { width: 32%; } .tbl.scripts th:nth-child(3) { width: 26%; } .tbl.scripts th:nth-child(4) { width: 96px; }
+  .tbl.params th:nth-child(1) { width: 38%; } .tbl.params th:nth-child(2) { width: 10%; } .tbl.params th:nth-child(4) { width: 14%; }
+}
+@media (max-width: 1099px) { .creds.open .cred-list, .creds.open .lead > .acts { display: none; } }
+@media (min-width: 721px) and (max-width: 900px) {
+  .split:is(.mon, .scr) > aside { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tbl:is(.cred, .scripts) .many { display: none; }
+  .tbl.cred th:nth-child(1) { width: 21%; } .tbl.cred th:nth-child(2) { width: 15%; } .tbl.cred th:nth-child(3) { width: 40%; } .tbl.cred th:nth-child(4) { width: 11%; } .tbl.scripts th:nth-child(3) { width: 12%; }
+}
+@media (max-width: 1099px) { .creds .beside > aside { overflow: visible; } }
+/* 휴대폰: 한 줄이 두 칸짜리 묶음이 된다. 왼쪽에 이름과 내용, 오른쪽에 상태와 시각 */
+@media (max-width: 720px) {
+  .mon .tools { margin-bottom: 24px; }
+  .tbl:is(.alerts, .audit, .cred, .scripts, .params) tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; }
+  .alerts tbody th, .audit tbody th, .cred tbody th, .params tbody th, .scripts tbody th { grid-column: 1; grid-row: 1; } .alerts .state, .audit .at, .cred .kind, .params .kind, .scripts .used { grid-column: 2; grid-row: 1; text-align: right !important; }
+  .alerts .what, .audit .det, .cred .acc { grid-column: 1; grid-row: 2; } .alerts .when, .audit .by, .cred .used { grid-column: 2; grid-row: 2; text-align: right !important; }
+  :is(.alerts :is(.what, .when), .audit :is(.at, .by, .det), .cred .used, .scripts .when) { color: var(--ink-3); font-size: var(--t5); } .alerts .what .near { color: var(--ink); } .cred .acc { color: var(--ink-3); }
+  .alerts .way, .alerts tr.in > td { grid-column: 1 / -1; } .past .when:not(.end) { display: none; } .tbl.cred .sec-has, .tbl :is(.cred, .scripts) .many, .tbl:is(.cred, .scripts) .many { display: none; } .tbl .used .n { min-width: 0; margin: 0; }
+  .scripts tbody th { grid-row: 1 / span 2; } .scripts .when { grid-column: 2; grid-row: 2; text-align: right !important; } .scripts .in-val { grid-column: 1 / -1; color: var(--ink-3); font-size: var(--t5); }
+  .params td[data-l] { grid-column: 1 / -1; } .params td[data-l="허용 값"] { margin-top: 4px; }
+  .audit .grp, .audit .grp > th { display: block !important; } .audit .grp > th { padding: 16px 0 0 !important; } .audit tbody:first-of-type .grp > th { padding-top: 0 !important; } :is(.audit, .alerts) tr.in td:empty { display: none; } .tbl:is(.alerts, .audit, .cred, .scripts) tr > * { box-shadow: none !important; } .audit tr.in td { grid-column: 1 / -1; }
+  .adm-who { width: 100%; }
+}

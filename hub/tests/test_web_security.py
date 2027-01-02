@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import event, func, select
 
 from app import config, db, main
-from app.models import AuditLog, CertVersion, Credential, Deployment, DeploymentResult, Target, User
+from app.models import AuditLog, CertVersion, Credential, Deployment, DeploymentResult, ScriptSetting, Target, User
 from conftest import Session, key_pem, pem
 
 NGINX = {"type": "nginx", "cert_path": "/etc/nginx/ssl/a.pem", "key_path": "/etc/nginx/ssl/a.key",
@@ -707,7 +707,7 @@ def test_enabled_toggle_writes_audit_rows_and_missing_target_is_404(make_session
 def _row_counts() -> dict:
     with db.session_scope() as sess:
         return {model.__name__: sess.scalar(select(func.count()).select_from(model))
-                for model in (AuditLog, CertVersion, Credential, Deployment, DeploymentResult, Target, User)}
+                for model in (AuditLog, CertVersion, Credential, Deployment, DeploymentResult, ScriptSetting, Target, User)}
 
 
 def test_every_write_route_needs_role_and_csrf(make_session, pki):
@@ -722,7 +722,7 @@ def test_every_write_route_needs_role_and_csrf(make_session, pki):
         sess.add(dep)
         sess.flush()
         ids = {"version_id": 1, "dep_id": dep.id, "target_id": target_id,
-               "cred_id": sess.scalar(select(Credential.id))}
+               "cred_id": sess.scalar(select(Credential.id)), "name": "tomcat-keystore.sh"}
     viewer = make_session("viewer")
     routes = sorted(r.path for r in admin.client.app.routes
                     if "POST" in getattr(r, "methods", ()) and r.path not in ("/login", "/logout"))

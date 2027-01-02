@@ -45,3 +45,8 @@ document.addEventListener("click", function (event) {
     window.history.back();
   }
 });
+
+// 로그인 뒤 보려던 콘솔 화면으로 간다 (console.js 가 읽고 지운다)
+if (location.pathname === "/login" && location.hash.length > 1) {
+  try { sessionStorage.setItem("certhub:back", location.hash); } catch (e) { /* 저장소를 막아 둔 브라우저 */ }
+}

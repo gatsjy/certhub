@@ -20,6 +20,7 @@ import json
 import re
 import sqlite3
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -28,7 +29,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
-from . import auth, crypto, db, keycheck
+from . import auth, crypto, db, keycheck, script_settings
 from . import targets as target_rules
 from .config import Settings, load_settings
 from .models import ROLES, User, utcnow
@@ -283,9 +284,26 @@ class _DbProblem(RuntimeError):
 _TARGET_SQL = "SELECT name, host, port, stage, type, enabled, params_json FROM target ORDER BY stage, name"
 
 
+_SETTING_SQL = (
+    "SELECT name, enabled, defaults_json, run_timeout, verify_wait, rev, updated_by, updated_at FROM script_setting"
+)
+
+
+def _read_script_settings(db_url: str) -> dict:
+    """관리자가 배포 스크립트마다 정한 것. 표가 없는 옛 DB(업그레이드 전에 돌려 볼 때)면 비어 있다."""
+    try:
+        return script_settings.from_rows(_read_rows(db_url, _SETTING_SQL))
+    except _DbProblem:
+        return {}
+
+
 def _read_target_rows(db_url: str) -> list[tuple]:
-    """(이름, 주소, 포트, 단계, 유형, 배포 포함, params_json) 목록. db.init(표 만들기, 열 더하기)을 부르지 않고
-    읽기만 한다.
+    """(이름, 주소, 포트, 단계, 유형, 배포 포함, params_json) 목록."""
+    return _read_rows(db_url, _TARGET_SQL)
+
+
+def _read_rows(db_url: str, sql: str) -> list[tuple]:
+    """db.init(표 만들기, 열 더하기)을 부르지 않고 읽기만 한다.
 
     SQLite 파일은 읽기 전용으로 연다 (없는 파일을 만들지 않는다). 다른 DB 는 읽기 전용 거래로 읽는다.
     """
@@ -296,7 +314,7 @@ def _read_target_rows(db_url: str) -> list[tuple]:
         try:
             conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
             try:
-                return [tuple(row) for row in conn.execute(_TARGET_SQL)]
+                return [tuple(row) for row in conn.execute(sql)]
             finally:
                 conn.close()
         except sqlite3.Error as exc:
@@ -317,7 +335,7 @@ def _read_target_rows(db_url: str) -> list[tuple]:
     try:
         with engine.connect() as conn:
             try:
-                return [tuple(row) for row in conn.execute(text(_TARGET_SQL))]
+                return [tuple(row) for row in conn.execute(text(sql))]
             finally:
                 conn.rollback()
     except SQLAlchemyError as exc:
@@ -349,6 +367,8 @@ def _check_targets(settings: Settings) -> int:
     except _DbProblem as exc:
         print(exc, file=sys.stderr)
         return 2
+    chosen = _read_script_settings(settings.db_url)
+    policy = replace(policy, settings_of=lambda: chosen)
     bad = blocking = 0
     for name, host, port, stage, kind, enabled, params_json in rows:
         try:

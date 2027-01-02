@@ -1,0 +1,18 @@
+/* 로그인. 콘솔과 같은 색, 글자, 칸, 단추를 쓴다. base.html 의 hub.css 위에 얹으므로 모두 body.login 으로 좁힌다. */
+body.login { min-height: 100vh; margin: 0; padding: 160px 24px 48px; background: #fff; color: #22262a; font-family: "Pretendard Variable", Pretendard, Inter, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; font-size: 14px; line-height: 1.6; letter-spacing: -.01em; word-break: keep-all; overflow-wrap: break-word; -webkit-font-smoothing: antialiased; }
+body.login > :is(header, main) { display: block; width: 100%; max-width: 320px; margin: 0 auto; padding: 0; background: none; color: inherit; }
+body.login > header { margin-bottom: 4px; }
+body.login > header .brand { margin: 0; color: #69727a; font-size: 14px; font-weight: 500; }
+body.login > main { display: flex; flex-direction: column; } body.login > main > * { order: 2; } body.login > main > h1 { order: 0; } body.login > main > :is(.flash, #said) { order: 1; } /* 안내가 떠도 제목은 제자리에 있다 */
+body.login h1 { margin: 0 0 32px; font-size: 28px; font-weight: 600; line-height: 1.3; letter-spacing: -.03em; }
+body.login label { display: block; margin: 0 0 4px; font-weight: 500; }
+body.login input:is([type=text], [type=password]) { width: 100%; max-width: none; min-height: 44px; margin: 0 0 16px; padding: 8px 12px; border: 1px solid #87919a; border-radius: 6px; background: #fff; color: inherit; font: inherit; font-size: 16px; transition: border-color 140ms ease-out; }
+body.login input:hover { border-color: #22262a; }
+body.login :focus-visible { outline: 2px solid #0a72c4; outline-offset: 2px; } body.login input:focus-visible { outline-offset: -1px; }
+body.login button.primary { width: 100%; min-height: 44px; margin-top: 8px; border: 1px solid #0a72c4; border-radius: 6px; background: #0a72c4; color: #fff; font: inherit; font-weight: 600; transition: background-color 140ms ease-out; }
+body.login button.primary:hover { border-color: #085a9c; background: #085a9c; } body.login button.primary:active { background: #064a81; }
+body.login p { margin: 0; }
+body.login > main > :is(.flash, #said) { margin: -16px 0 24px; }
+body.login .flash { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
+body.login .flash.error { color: #c9252f; font-weight: 500; }
+@media (max-width: 720px) { body.login { padding-top: 64px; } }

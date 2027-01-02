@@ -1,0 +1,60 @@
+/* 인증서: 목록, 등록, 한 건, 배포 준비. 두 단과 단계 표, 배포 순서, 아래 붙는 줄은 console.css 의 공통 부품을 쓴다 */
+
+/* ---------- 목록 ---------- */
+.certs .tbl { table-layout: fixed; } .certs .tbl :is(th, td) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.certs thead th:nth-child(2) { width: 7%; } .certs thead th:nth-child(3) { width: 16%; } .certs thead th:nth-child(4) { width: 12%; } .certs thead th:nth-child(5) { width: 13%; } .certs thead .by { width: 17%; } .certs thead .go { width: 72px; }
+.certs tbody a { text-decoration: none; } .certs tbody td a:hover { text-decoration: underline; } .certs .id { display: inline-block; min-width: 32px; } .certs .d { display: inline-block; min-width: 48px; } .certs .hit { display: block; padding-left: 40px; color: var(--ink-3); font-weight: 400; } .certs .go { text-align: right; }
+.certs .idle :is(th, td), .certs .idle td a { color: var(--ink-3); font-weight: 400; } .certs .gap { margin-left: 8px; } .certs .tools .cnt { padding-bottom: 0; }
+.certs thead th { vertical-align: middle; } .certs .sort { min-height: 32px; margin-block: -4px; } .certs .sort .i { color: var(--ink-3); }
+@media (min-width: 1100px) { .certs .lead .acts:not(.first) { display: none; } } /* 넓은 화면에서는 머리에 같은 단추가 있다 */
+
+/* ---------- 비교 표, 이름 목록 ---------- */
+.diff { width: 100%; table-layout: fixed; border-collapse: collapse; } .diff :is(th, td) { padding: 12px 16px 12px 0; border-bottom: 1px solid var(--hair); font-weight: 400; text-align: left; vertical-align: baseline; } .diff :is(th, td):last-child { padding-right: 0; }
+.diff thead th { padding-block: 0 8px; border-color: var(--edge); color: var(--ink-3); } .diff thead th:first-child { width: 24%; } .diff tbody th { color: var(--ink-3); } .diff td { overflow-wrap: anywhere; } .diff td p { color: var(--ink-2); font-size: var(--t5); } .diff td .cut { color: var(--ink); font-weight: 500; }
+:is(.cert-one, .cert-new) summary { cursor: pointer; } :is(.cert-one, .cert-new, .prep) .facts summary { color: var(--ink-2); font-size: var(--t5); } :is(.cert-one, .cert-new, .prep) .facts summary:hover { color: var(--ink); }
+:is(.cert-one, .cert-new, .prep) .facts { margin-top: 8px; grid-template-columns: 72px minmax(0, 1fr); } :is(.cert-one, .cert-new, .prep) .facts .hex { line-height: 1.6; } :is(.cert-one, .cert-new, .prep) .facts .copy { min-height: 32px; margin-block: -4px; font-size: var(--t5); }
+.warns:not(:empty) { margin-bottom: 32px; } .warns a.link { flex: none; }
+
+/* ---------- 등록 ---------- */
+.cert-new .body { max-width: 560px; } .cert-new .kinds { display: flex; flex-wrap: wrap; gap: 4px 24px; } .cert-new legend { padding: 0; } .cert-new .check { align-items: center; min-height: 32px; } .cert-new .check input { transform: none; }
+.cert-new .form-err:empty { display: none; } .cert-new .send, .cert-new .body > .ask { margin-top: 24px; }
+
+/* ---------- 한 건 ---------- */
+:is(.cert-one, .prep) .lead p > .mono { display: inline-block; max-width: 100%; } :is(.cert-one .lead, .cert-one .under) a { text-decoration: none; } :is(.cert-one .lead p, .cert-one .under) a:hover { text-decoration: underline; }
+.cert-one .stages { margin-top: 0; } .cert-one .stages .row { grid-template-columns: 56px minmax(0, 1fr) 56px 88px 16px; list-style: none; cursor: pointer; } .cert-one .stages div.row { cursor: default; } .cert-one .row::-webkit-details-marker { display: none; }
+.cert-one .stages .when { display: flex; justify-content: flex-end; } .cert-one details[open] .when .i { transform: rotate(180deg); } .cert-one .stages .detail { padding-bottom: 12px; } .cert-one .detail a { text-decoration: none; } .cert-one .detail a:hover { text-decoration: underline; }
+.hosts { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 0 16px; } .hosts li { overflow-wrap: anywhere; }
+.cert-one .runs { table-layout: fixed; } .cert-one .runs :is(th, td) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .runs th:nth-child(1) { width: 8%; } .runs th:nth-child(2) { width: 12%; } .runs th:nth-child(4) { width: 17%; } .runs th:nth-child(5) { width: 15%; } .runs th:nth-child(6) { width: 21%; } .runs th:nth-child(7) { width: 11%; }
+.chain { margin-top: 4px; } .chain li { padding: 12px 0; border-bottom: 1px solid var(--hair); } .chain .mute { font-size: var(--t5); }
+
+/* ---------- 배포 준비 ---------- */
+/* 아래 붙는 줄이 포커스를 가리지 않게 한다. 그 줄 안의 단추는 늘 보이므로 그것 때문에 화면을 밀지 않는다 */
+html:has(.prep) { scroll-padding-bottom: 0; } .prep .split :is(a, button, input, label) { scroll-margin-bottom: 120px; }
+.prep .split { grid-template-rows: auto 1fr; gap: 48px 64px; } .prep .split > aside { grid-column: 2; grid-row: 1 / span 2; }
+.choices { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px 64px; } .choices legend { padding: 0; margin-bottom: 4px; font-size: var(--t3); font-weight: 600; letter-spacing: -.015em; line-height: 1.5; } .choices .choice:hover b { text-decoration: underline; text-underline-offset: 4px; }
+.cautions li { padding: 12px 0; border-bottom: 1px solid var(--hair); } .c-h { display: flex; justify-content: space-between; gap: 16px; } .c-h b { font-weight: 500; } .c-h span, .c-t { color: var(--ink-3); font-size: var(--t5); } .c-t { overflow-wrap: anywhere; } .c-t a { color: var(--ink-2); text-decoration: none; } .c-t a:hover { text-decoration: underline; }
+.c-a { display: flex; flex-wrap: wrap; gap: 0 16px; } .prep .link { min-height: 32px; font-size: var(--t5); } .fail-t { margin-top: 4px; color: var(--ink-2); font-size: var(--t5); }
+.seq > .cap { min-height: 24px; } .seq .cap input { width: 240px; margin-block: -8px; }
+.prep .order .batch { padding: 4px 0; border-top: 0; } .prep .order .edge { margin-top: 4px; }
+.prep .order .batch > ul, .prep .order.flat { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); }
+.leg { margin-top: 24px; } .seq > .cap + .leg { margin-top: 16px; } .leg > header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding-bottom: 8px; border-bottom: 1px solid var(--edge); } .leg h3 .mute { margin-left: 4px; } .leg > header > p { font-size: var(--t5); } .leg-a { display: flex; gap: 16px; margin-block: -8px; }
+.leg > header + .order:not(.flat) { padding-top: 4px; }
+.solo { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 0 16px; padding: 8px 0; } .leg > .order.flat { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 0 16px; padding: 4px 0; } .leg > .order.flat label { align-items: center; min-height: 32px; } .leg > .order.flat label input { transform: none; }
+.leg > .edge { padding: 8px 0 8px 64px; border-top: 1px solid var(--fault); color: var(--fault); } .leg.after .nm { color: var(--ink-3); }
+.prep .dock { margin-top: 48px; } .prep .dock .say b { font-weight: 500; } .prep .dock .say .link { margin-left: 8px; } .prep .dock .btn.big { min-width: 160px; }
+html:has(.prep) #toast { bottom: 88px; } /* 알림이 아래 붙는 줄의 단추를 덮지 않게 */
+
+/* ---------- 폭 ---------- */
+@media (max-width: 1099px) { .prep .split { gap: 48px; } .choices { gap: 32px 48px; } .certs .tbl .by { display: none; } .certs thead th:nth-child(2) { width: 8%; } .certs thead th:nth-child(3) { width: 20%; } .certs thead th:nth-child(4) { width: 15%; } .certs thead th:nth-child(5) { width: 18%; } }
+@media (max-width: 900px) { .prep .split { grid-template-rows: none; } .prep .split > aside { grid-column: 1; grid-row: auto; } :is(.cert-one, .cert-new, .prep) aside .facts { grid-template-columns: 104px minmax(0, 1fr); } .cert-one .runs :is(th, td):nth-child(7) { display: none; } }
+@media (min-width: 721px) and (max-width: 900px) { .certs thead th:nth-child(3) { width: 14%; } .certs .exp .mute { display: block; } .certs .tbl tbody :is(th, td) { vertical-align: top; } }
+@media (max-width: 720px) {
+  .certs .lead { display: flex; align-items: center; justify-content: space-between; } .certs .lead > .acts { margin: 0; } :is(.cert-one, .cert-new, .prep) .lead { margin-bottom: 32px; }
+  .certs .id { min-width: 40px; } .certs .d { min-width: 44px; } .cert-one .runs tbody :is(th, td) { width: auto !important; } .prep .order .batch { padding: 8px 0; }
+  .certs .tbl tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; } .certs .tbl tbody :is(td:nth-child(2), td:nth-child(4), td.go) { text-align: right !important; } .certs .tbl tbody :is(td:nth-child(n + 3)) { font-size: var(--t5); } .certs .tbl .hit { padding-left: 0; }
+  .cert-one .stages .row { grid-template-columns: auto minmax(0, 1fr) auto 16px; grid-template-areas: "name num state when" "track track track track"; } .cert-one .stages .row .when { grid-area: when; } .cert-one .stages .detail dl > div { grid-template-columns: 96px minmax(0, 1fr); }
+  .cert-one .tbl.runs tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; } .cert-one .runs tbody :is(td:nth-child(2), td:nth-child(4), td:nth-child(6)) { text-align: right !important; } .cert-one .runs tbody td:nth-child(n + 3) { color: var(--ink-3); font-size: var(--t5); }
+  .choices { grid-template-columns: minmax(0, 1fr); } .prep .split :is(a, button, input, label) { scroll-margin-bottom: 160px; } .seq .cap:has(input) { flex-wrap: wrap; } .seq .cap input { width: 100%; margin: 0; } .solo { grid-template-columns: 32px minmax(0, 1fr); } .leg > .edge { padding-left: 48px; }
+  .prep .dock .btn.big { flex: 1 0 100%; } .prep .dock .say { flex: 1 1 100%; } html:has(.prep) #toast { bottom: 136px; } .diff thead th:first-child { width: 72px; }
+}
+@media (max-height: 560px) { html:has(.prep) #toast { bottom: 12px; } .prep .split :is(a, button, input, label) { scroll-margin-bottom: 24px; } }

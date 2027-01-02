@@ -244,10 +244,30 @@ def test_console_page_has_no_inline_code_and_a_strict_policy(make_session):
     assert not re.search(r"(?:src|href)=\"(?:https?:)?//", resp.text)
 
 
-@pytest.mark.parametrize("name", ["console.css", "console.js"])
+@pytest.mark.parametrize("name", sorted(n for n in main._STATIC_TYPES if n.startswith(("console", "login"))))
 def test_console_files_load_nothing_from_outside(name):
     found = re.findall(r"https?://[^\s\"'`)]+", (STATIC / name).read_text("utf-8"))
     assert [u for u in found if not u.startswith("http://www.w3.org/")] == []
+
+
+def test_every_file_the_console_asks_for_is_served(make_session):
+    """화면이 부르는 파일과 모듈이 서로 부르는 파일이 모두 허용 목록(main._STATIC_TYPES)에 있다. 하나라도 빠지면 화면이 통째로 안 뜬다."""
+    client = make_session("admin").client
+    todo = re.findall(r'(?:src|href)="(/static/[^"]+)"', client.get("/").text)
+    todo += re.findall(r'(?:src|href)="(/static/[^"]+)"', make_session(None).client.get("/login").text)
+    seen = set()
+    while todo:
+        url = todo.pop()
+        if url in seen:
+            continue
+        seen.add(url)
+        resp = client.get(url)
+        assert resp.status_code == 200, url
+        if url.endswith(".js"):
+            todo += [f"/static/{n}" for n in re.findall(r'(?:from|import) "\./([^"]+)"', resp.text)]
+        if url.endswith(".css"):
+            todo += re.findall(r'url\("(/static/[^"]+)"\)', resp.text)
+    assert {"/static/console.js", "/static/console-core.js", "/static/console.css", "/static/login.css", "/static/select.svg"} <= seen
 
 
 def test_console_is_for_logged_in_users(make_session):

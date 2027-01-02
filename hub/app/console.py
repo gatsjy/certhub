@@ -113,7 +113,7 @@ class JsonReplyMiddleware:
 # ---------- 글꼴 (있을 때만) ----------
 
 FONT_DIR = Path(__file__).parent / "static" / "fonts"
-# 글꼴 파일은 함께 배포하지 않는다. 이 이름으로 static/fonts/ 에 두면 다음 시작부터 쓴다. 없으면 PC 의 글꼴로 보인다.
+# 이 이름으로 static/fonts/ 에 두면 다음 시작부터 쓴다. 없으면 PC 의 글꼴로 보인다. git 에는 올리지 않는다 (fonts/README.txt).
 _FONTS = (
     ("Pretendard Variable", "45 920", ("Pretendard Variable",), "PretendardVariable.woff2"),
     ("JetBrains Mono", "100 800", ("JetBrains Mono", "JetBrainsMono-Regular"), "JetBrainsMono-Regular.woff2"),
@@ -260,12 +260,19 @@ def _params(target: Target) -> dict:
 
 
 def _script_row(script: scripts.Script, used: int) -> dict:
+    """params 의 default 는 관리자가 정한 것을 입힌 값, file_default 는 머리말의 값이다."""
+    setting = script.setting
     return {
+        "enabled": setting.enabled, "unfit": script.unfit,
+        "setting": {
+            "defaults": dict(setting.defaults), "run_timeout": setting.run_timeout, "verify_wait": setting.verify_wait,
+            "rev": setting.rev, "by": setting.by, "at": _iso(setting.at),
+        },
         "name": script.name, "title": script.title, "problem": script.problem, "used": used,
         "sha256": script.sha256, "modified": _iso(script.modified), "content": script.content,
         "params": [
             {"name": p.name, "kind": p.kind, "label": p.label, "help": p.help, "dirs": p.dirs, "ext": p.ext,
-             "values": p.values, "default": p.default, "optional": p.optional}
+             "values": p.values, "default": p.default, "file_default": p.file_default, "optional": p.optional}
             for p in script.params
         ],
     }
@@ -532,7 +539,7 @@ def register(app: FastAPI, *, fonts, templates, current_user, reader, csrf_token
 
     @app.get("/api/scripts")
     def api_scripts(user: dict = Depends(reader("admin", "operator"))):
-        """허브 서버의 스크립트 폴더에 있는 배포 스크립트 (scripts.py). 물을 때마다 새로 읽는다. 바꾸는 경로는 없다."""
+        """허브 서버의 스크립트 폴더에 있는 배포 스크립트와 그 설정. 물을 때마다 새로 읽는다. 파일을 바꾸는 경로는 없다."""
         with db.session_scope() as sess:
             used = listing.script_use(sess, policy)[0]
         problem = policy.scripts_problem()
@@ -540,6 +547,11 @@ def register(app: FastAPI, *, fonts, templates, current_user, reader, csrf_token
             "rows": [_script_row(s, used[s.name]) for s in policy.all_scripts()], "problem": problem,
             # 대상이 쓰고 있는데 폴더에 없는 것. 그 대상이 있으면 배포가 시작되지 않는다
             "missing": [] if problem else sorted(name for name in used if policy.script(name) is None),
+            # 정하지 않았을 때의 시간과 정할 수 있는 범위 (초)
+            "limits": {
+                "run_timeout": settings.run_timeout, "run_range": scripts.RUN_TIMEOUT_RANGE, "room": scripts.RUN_ROOM,
+                "verify_wait": scripts.VERIFY_WAIT, "wait_range": scripts.VERIFY_WAIT_RANGE,
+            },
         })
 
     @app.get("/api/alerts")
@@ -579,6 +591,7 @@ def register(app: FastAPI, *, fonts, templates, current_user, reader, csrf_token
             return JSONResponse({"rows": [
                 {"id": c.id, "name": c.name, "kind": c.kind, "username": c.username,
                  "has_secret": bool(c.secret_enc),
-                 "used": secrets[c.name] if c.kind == "script" else used.get(c.id, 0)}
+                 "used": secrets[c.name] if c.kind == "script" else used.get(c.id, 0),
+                 "default_in": target_rules.secret_default_in(c.name, policy) if c.kind == "script" else []}
                 for c in sess.scalars(select(Credential).order_by(Credential.name))
             ]})
