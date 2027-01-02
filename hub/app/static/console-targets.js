@@ -372,6 +372,7 @@ function scriptFields(name, values = {}) {
   const f = data(FORM), s = f.scripts.find(x => x.name === name);
   if (!s) return "";
   if (s.problem) return note("fail", `사용할 수 없는 스크립트. ${esc(polite(s.problem))}`);
+  if (!s.enabled) return note("fail", "사용 안 함으로 설정된 스크립트. 다른 스크립트를 선택하세요.");
   return s.params.map(x => {
     let v = values[x.name] || x.default; const id = `p:${x.name}`, must = x.optional ? "선택" : x.default ? "" : "필수";
     const pick = (list, first) => select(id, first + (v && !list.includes(v) ? option(v, `${v} (목록에 없음)`, true) : "") + list.map(o => option(o, o, o === v)).join(""));
@@ -422,7 +423,7 @@ function formHTML(t, f) {
       <div class="form" data-for="iis"${show("iis")}>${field("iis_site", "IIS 사이트 이름", input("iis_site", p.iis_site ?? ""), { must: "필수", help: "IIS 관리자에 표시된 이름. 이 사이트의 HTTPS 바인딩에 연결. 예: Default Web Site" })}
         <div class="field"><label class="check"><input type="checkbox" name="pfx_legacy"${p.pfx_legacy ? " checked" : ""} aria-describedby="tf-pfx-h"><span>Windows Server 2016 이하</span></label><p class="help in" id="tf-pfx-h">이전 형식으로 암호화한 PFX 사용</p></div></div>
       <div class="form" data-for="script"${show("script")}>
-        ${field("script", "스크립트", select("script", option("", "선택") + (p.script && !f.scripts.some(s => s.name === p.script) ? option(p.script, `${p.script} (${f.scripts_problem ? "읽을 수 없음" : "폴더에 없음"})`, true) : "") + f.scripts.map(s => option(s.name, `${s.title} (${s.name})`, s.name === p.script)).join(""), 'data-change="target-script"'), { must: "필수", help: f.scripts_problem ? `<span class="bad">${esc(polite(f.scripts_problem))}</span>` : f.scripts.length ? "허브의 scripts 폴더에 있는 파일" : "허브의 scripts 폴더에 .sh 파일 없음" })}
+        ${field("script", "스크립트", select("script", option("", "선택") + (p.script && !f.scripts.some(s => s.name === p.script) ? option(p.script, `${p.script} (${f.scripts_problem ? "읽을 수 없음" : "폴더에 없음"})`, true) : "") + f.scripts.filter(s => s.enabled || s.name === p.script).map(s => option(s.name, `${s.title} (${s.enabled ? s.name : "사용 안 함"})`, s.name === p.script)).join(""), 'data-change="target-script"'), { must: "필수", help: f.scripts_problem ? `<span class="bad">${esc(polite(f.scripts_problem))}</span>` : f.scripts.length ? "허브의 scripts 폴더에 있는 파일" : "허브의 scripts 폴더에 .sh 파일 없음" })}
         <div class="form" id="script-fields">${scriptFields(p.script, p.values)}</div></div>`)}
     ${part("배포", `<div class="field" data-f="stage"><label for="tf-stage">단계</label>${input("stage", t?.stage ?? 1, 'type="number" min="0" max="99"')}<p class="help" id="tf-stage-h">0~99, 낮은 단계부터 배포. 가장 낮은 단계는 한 대씩 배포하므로 시험 서버용</p>
         ${all.length ? `<ul class="tf-stages" aria-label="단계별 서버">${stages(all).map(n => { const list = all.filter(x => x.stage === n); return `<li><button type="button" class="link" data-act="target-stage" data-v="${n}">${n}단계</button><span>${list.length}대</span><span class="mute mono clip">${list.slice(0, 4).map(x => esc(short(x.name))).join(", ")}</span></li>`; }).join("")}</ul>` : ""}</div>
@@ -537,7 +538,7 @@ const COLUMN = { name: ["이름. 같은 이름의 서버가 있으면 그 설정
   cert_path: ["인증서 경로", "nginx, apache"], key_path: ["개인키 경로", "nginx, apache"], cert_service: ["서비스 이름. 비우면 유형별 기본값", ""], cert_test_cmd: ["설정 검사 명령. 비우면 유형별 기본값", ""], iis_site: ["IIS 사이트 이름", "iis"], pfx_legacy: ["Windows Server 2016 이하면 1", ""], script: ["스크립트 파일 이름", "script"], script_params: ["스크립트 값. 이름=값을 ;로 연결", ""] };
 // 이 허브에 실제로 있는 계정과 스크립트로 만든 예. 그대로 저장해도 형식이 맞는다
 function samples(f) {
-  const cred = k => f.credentials.find(c => c.kind === k)?.name ?? "", s = f.scripts.find(x => !x.problem);
+  const cred = k => f.credentials.find(c => c.kind === k)?.name ?? "", s = f.scripts.find(x => !x.problem && x.enabled);
   const give = x => x.kind === "secret" ? cred("script") || "암호이름" : x.kind === "path" ? `${x.dirs[0]}site${x.ext[0] ?? ""}` : x.default || x.values[0] || "값";
   return [{ name: "web1.example.com", host: "10.0.1.11", port: 443, type: "nginx", stage: 1, credential: cred("ssh"), cert_path: "/etc/nginx/ssl/site.fullchain.pem", key_path: "/etc/nginx/ssl/site.key", cert_service: "nginx", cert_test_cmd: "nginx -t" },
     { name: "erp1.example.com", host: "10.0.2.21", port: 443, type: "iis", stage: 2, credential: cred("winrm"), iis_site: "Default Web Site", pfx_legacy: 0 },

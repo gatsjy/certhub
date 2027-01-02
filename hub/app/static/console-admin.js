@@ -167,13 +167,13 @@ const ACTION = {
   "login.ok": "로그인", "login.fail": "로그인 실패", logout: "로그아웃", "cert.upload": "인증서 등록",
   "deploy.start": "배포 시작", "deploy.retry": "재배포", "deploy.continue": "단계 승인", "deploy.hold": "승인 대기", "deploy.cancel": "배포 중단 요청", "deploy.finish": "배포 종료",
   "target.save": "서버 저장", "target.enable": "배포 제외 해제", "target.disable": "배포 제외", "target.delete": "서버 삭제", "target.import": "서버 CSV 가져오기", "targets.dir-limit-off": "경로 제한 경고",
-  "credential.add": "접속 계정 추가", "credential.update": "접속 계정 수정", "credential.delete": "접속 계정 삭제",
+  "script.update": "배포 스크립트 설정", "credential.add": "접속 계정 추가", "credential.update": "접속 계정 수정", "credential.delete": "접속 계정 삭제",
   "scan.start": "수동 점검", "monitor.cycle": "자동 점검", "monitor.error": "자동 점검 오류", "alert.test": "알림 시험 전송", "hub.shutdown": "허브 종료", "hub.shutdown.forced": "허브 강제 종료",
   "key.accept": "키 확정", "key.partial": "키 일부 확인", "user.create": "사용자 추가", "user.disable": "사용자 중지", "user.enable": "사용자 재개", "user.logout": "사용자 로그아웃", "user.set-password": "사용자 암호 변경", "user.set-role": "사용자 역할 변경",
 };
 const ENDED = { success: "배포 성공", failed: "배포 실패", cancelled: "배포 중단", interrupted: "허브 종료로 배포 중단" };
 const PARTS = [["", "전체"], ["deploy", "배포"], ["change", "설정 변경"], ["login", "로그인"], ["hub", "시스템"], ["failed", "실패"]];
-const partOf = a => /^deploy\./.test(a) ? "deploy" : /^(cert|targets?|credential|user|key)\./.test(a) ? "change" : /^log(in|out)\b/.test(a) ? "login" : /^(scan|monitor|alert|hub)\./.test(a) ? "hub" : "";
+const partOf = a => /^deploy\./.test(a) ? "deploy" : /^(cert|targets?|script|credential|user|key)\./.test(a) ? "change" : /^log(in|out)\b/.test(a) ? "login" : /^(scan|monitor|alert|hub)\./.test(a) ? "hub" : "";
 const WHO = { system: "허브", cli: "허브 명령줄" };
 const WAY = { mail: "메일", webhook: "웹훅" }, CRED = { ssh: "SSH", winrm: "WinRM", script: "스크립트 암호" }, CHANGED = { username: "계정", secret: "암호" };
 const swap = (text, words) => text.replace(new RegExp(`\\b(${Object.keys(words).join("|")})\\b`, "g"), w => words[w]);
@@ -266,11 +266,11 @@ function credForm(c) {
     <div><p class="acts"><button type="submit" class="btn main"${c?.used ? ' aria-describedby="cred-hit"' : ""}>${c ? "저장" : "계정 추가"}</button><button type="button" class="btn" data-act="cred-cancel">취소</button><span class="mute" id="cred-off"></span></p>${c?.used ? `<p class="under" id="cred-hit">사용 서버 ${c.used}대, 저장 이후 배포부터 적용</p>` : ""}</div></div></form>`;
 }
 function credAside(r, c) {
-  const key = c ? `del-cred:${c.id}` : "", head = `<header><h2 id="cred-h">${c ? esc(c.name) : "계정 추가"}</h2><a class="shut" href="${credHref(r)}" data-k="cred-close">닫기</a></header>`;
+  const key = c ? `del-cred:${c.id}` : "", held = c?.used || c?.default_in.length, head = `<header><h2 id="cred-h">${c ? esc(c.name) : "계정 추가"}</h2><a class="shut" href="${credHref(r)}" data-k="cred-close">닫기</a></header>`;
   return `<aside aria-labelledby="cred-h" data-k="cred:${c?.id ?? "new"}:${credRev}">${head}${c ? kv([["종류", CRED[c.kind] ?? esc(c.kind)], ["암호", secretText(c)]]) : ""}${credForm(c)}${!c ? "" : `
     ${c.used ? `<section aria-labelledby="cred-use"><h3 id="cred-use">사용 서버 <span class="cnt-n">${c.used}</span></h3>${servers(usersOf(c).sort(byName))}</section>` : ""}
-    <section class="del" aria-label="계정 삭제">${asking(key) && !c.used ? askBox({ key, token: c.name, title: `접속 계정 ${esc(c.name)} 삭제`, body: "저장된 암호도 삭제되며 복구할 수 없습니다.", yes: "계정 삭제", cls: "danger" })
-      : `<p class="acts">${askButton({ key, text: "계정 삭제", cls: "stop", token: c.name, off: c.used ? "cred-used" : closed() ? "cred-off" : "" })}</p><p class="under" id="cred-used">${c.used ? `삭제하려면 사용 서버 ${c.used}대의 ${c.kind === "script" ? "스크립트 암호를" : "접속 계정을"} 먼저 변경하세요.` : "사용 서버 없음"}</p>`}</section>`}</aside>`;
+    <section class="del" aria-label="계정 삭제">${asking(key) && !held ? askBox({ key, token: c.name, title: `접속 계정 ${esc(c.name)} 삭제`, body: "저장된 암호도 삭제되며 복구할 수 없습니다.", yes: "계정 삭제", cls: "danger" })
+      : `<p class="acts">${askButton({ key, text: "계정 삭제", cls: "stop", token: c.name, off: held ? "cred-used" : closed() ? "cred-off" : "" })}</p><p class="under" id="cred-used">${c.used ? `삭제하려면 사용 서버 ${c.used}대의 ${c.kind === "script" ? "스크립트 암호를" : "접속 계정을"} 먼저 변경하세요.` : held ? `삭제하려면 기본값으로 지정된 배포 스크립트 ${c.default_in.map(n => `<a class="mono" href="${scriptHref(n)}">${esc(n)}</a>`).join(", ")}의 설정을 먼저 변경하세요.` : "사용 서버 없음"}</p>`}</section>`}</aside>`;
 }
 function credentialsView(r) {
   const a = data(CREDS), rows = a?.rows ?? [], id = openId(r), c = typeof id === "number" ? credential(id) : null, q = query(r);
@@ -343,16 +343,18 @@ DO["del-cred"] = async (id, name) => {
 };
 
 /* ---------- 배포 스크립트 (관리자, 운영자) ----------
-   허브 서버의 scripts 폴더에 있는 파일이다. 서버에서 root 로 돌기 때문에 화면에서는 보기만 한다. */
+   허브 서버의 scripts 폴더에 있는 파일이다. 서버에서 root 로 돌기 때문에 내용은 화면에서 보기만 한다. 관리자가 화면에서 정하는 것은
+   스크립트마다의 설정뿐이다: 사용 여부, 입력값의 기본값, 제한 시간, 새 인증서 대기 시간 (허브의 script_settings.py). */
 const scriptHref = name => `#scripts/${encodeURIComponent(name)}`;
 const runsOn = name => hub.s.targets.filter(t => t.type === "script" && t.params.script === name).sort((a, b) => !!b.problems.length - !!a.problems.length || byName(a, b));
+const blocked = name => runsOn(name).filter(t => t.enabled); // 사용을 끄면 배포할 수 없게 되는 서버
 const WHERE = "추가: 허브 서버 <code>scripts</code> 폴더에 .sh 파일 저장. 형식은 같은 폴더의 README.md";
 view("scripts", {
   nav: "scripts", roles: ["admin", "operator"], title: () => "배포 스크립트", needs: () => [SCRIPTS],
   focus: (r, from) => from.startsWith("scripts/") ? `[data-row][href="#${CSS.escape(from)}"]` : null,
   html: r => {
     const a = data(SCRIPTS), rows = a?.rows ?? [], q = query(r), list = rows.filter(s => has(q, s.name, s.title, ...s.params.map(p => p.label)));
-    const row = s => `<tr data-k="s:${esc(s.name)}" data-href="${scriptHref(s.name)}"><th scope="row"><a data-row href="${scriptHref(s.name)}">${hl(s.title, q)}</a>${s.title === s.name ? "" : `<span class="mute mono file">${hl(s.name, q)}</span>`}</th><td class="in-val">${s.problem ? `<span class="bad">사용 불가</span> ${mute(esc(polite(s.problem)))}` : s.params.map(p => esc(p.label)).join(", ") || mute("없음")}</td><td class="used">${usedCell(s.used, runsOn(s.name))}</td><td class="when mute">${time(s.modified, "day")}</td></tr>`;
+    const row = s => `<tr data-k="s:${esc(s.name)}" data-href="${scriptHref(s.name)}"><th scope="row"><a data-row href="${scriptHref(s.name)}">${hl(s.title, q)}</a>${s.title === s.name ? "" : `<span class="mute mono file">${hl(s.name, q)}</span>`}</th><td class="in-val">${s.problem ? `<span class="bad">사용 불가</span> ${mute(esc(polite(s.problem)))}` : !s.enabled ? blocked(s.name).length ? `<span class="bad">사용 안 함</span> ${mute(`서버 ${blocked(s.name).length}대 배포 불가`)}` : mute("사용 안 함") : s.params.map(p => esc(p.label)).join(", ") || mute("없음")}</td><td class="used">${usedCell(s.used, runsOn(s.name))}</td><td class="when mute">${time(s.modified, "day")}</td></tr>`;
     return `<header class="lead"><h1>배포 스크립트</h1><p>nginx, Apache, IIS 외 Linux 서버용</p></header>
       ${!a ? waiting(SCRIPTS) : `${a.problem ? note("fail", esc(polite(a.problem))) : ""}${a.missing.map(m => note("fail", `<a class="mono" href="${scriptHref(m)}">${esc(m)}</a> 파일 없음, 사용 서버 ${runsOn(m).length}대 배포 불가`)).join("")}
       ${rows.length > 8 || q ? `<div class="tools">${finder(r, "이름, 입력값 검색")}${q ? found(list.length, rows.length, "개") : ""}</div>` : ""}
@@ -371,7 +373,10 @@ function aboutScript(text) {
 }
 // 줄 번호는 CSS 가 그려 고르거나 복사할 때 딸려 가지 않는다. 가로로 넘치면 이 칸 안에서만 움직인다
 const codeBlock = text => `<pre class="code" tabindex="0" role="region" aria-labelledby="code-h" data-k="code">${text.split("\n").map(l => `<span class="ln${/^\s*#/.test(l) ? " cm" : ""}">${esc(l)}\n</span>`).join("")}</pre>`;
-const paramTable = s => `<section class="sec" aria-labelledby="param-h">${cap("param-h", "입력값", s.params.length)}<table class="tbl params" aria-labelledby="param-h"><thead><tr><th scope="col">이름</th><th scope="col">종류</th><th scope="col">허용 값</th><th scope="col">기본값</th></tr></thead><tbody>${s.params.map(p => `<tr data-k="p:${esc(p.name)}"><th scope="row">${esc(p.label)}${p.help ? `<span class="mute">${esc(p.help)}</span>` : ""}</th><td class="kind">${PARAM[p.kind] ?? esc(p.kind)}</td><td data-l="허용 값">${rule(p)}</td><td data-l="기본값">${p.default ? `<code>${esc(p.default)}</code>` : p.optional ? mute("없음") : "필수 입력"}</td></tr>`).join("")}</tbody></table></section>`;
+const paramTable = s => `<section class="sec" aria-labelledby="param-h">${cap("param-h", "입력값", s.params.length)}<table class="tbl params" aria-labelledby="param-h"><thead><tr><th scope="col">이름</th><th scope="col">종류</th><th scope="col">허용 값</th><th scope="col">기본값</th></tr></thead><tbody>${s.params.map(p => `<tr data-k="p:${esc(p.name)}"><th scope="row">${esc(p.label)}${p.help ? `<span class="mute">${esc(p.help)}</span>` : ""}</th><td class="kind">${PARAM[p.kind] ?? esc(p.kind)}</td><td data-l="허용 값">${rule(p)}</td><td data-l="기본값">${p.default ? `${p.kind === "secret" ? mono(esc(p.default)) : `<code>${esc(p.default).replaceAll("/", "/<wbr>")}</code>`}${p.file_default && p.file_default !== p.default ? `<span class="mute was">파일 ${mono(esc(p.file_default))}</span>` : ""}` : p.optional ? mute("없음") : "필수 입력"}</td></tr>`).join("")}</tbody></table></section>`;
+const secs = (n, base) => n ? `${n}초` : `${base}초 ${mute("기본")}`;
+// 그 서버들이 남아 있는 승인 대기 배포. 파일이나 사용 여부가 바뀌면 이어 갈 수 없다
+const heldWith = list => hub.s.held.find(h => list.some(t => t.enabled && t.stage >= h.next));
 view("scripts/:name", {
   nav: "scripts", roles: ["admin", "operator"], title: r => `${r.params.name}, 배포 스크립트`, needs: () => [SCRIPTS], back: () => "#scripts",
   focus: () => "h1",
@@ -380,12 +385,85 @@ view("scripts/:name", {
     if (!a) return `<header class="lead">${crumb}<h1>${esc(name)}</h1></header>${waiting(SCRIPTS)}`;
     const using = `<section aria-labelledby="use-h">${cap("use-h", "사용 서버", u.length)}${u.length ? `<ul class="list">${u.map(t => `<li data-k="u:${t.id}"><div>${serverLink(t.id, t.name, "mono")}${t.problems.length ? `<p class="bad">설정 오류</p><p class="mute">${esc(t.problems.map(polite).join(" "))}</p>` : ""}</div><p class="end mute">${t.stage}단계</p></li>`).join("")}</ul>` : '<p class="none">없음</p>'}</section>`;
     if (!s) return `<div class="split scr"><div class="body"><header class="lead">${crumb}<h1>${esc(name)}</h1><p>파일 없음</p></header>${u.length ? note("fail", `사용 서버 ${u.length}대 배포 불가. 파일을 다시 저장하거나 서버 설정을 변경하세요.`) : ""}</div><aside aria-label="사용 서버">${using}</aside></div>`;
-    const text = s.content.replace(/\n+$/, ""), about = aboutScript(text), held = hub.s.held.find(h => u.some(t => t.enabled && t.stage >= h.next));
-    return `<div class="split scr"><div class="body"><header class="lead">${crumb}<h1>${esc(s.title)}</h1><p>${meta(mono(`scripts/${esc(s.name)}`), `<span class="nb">수정 ${time(s.modified)}</span>`)}</p></header>
+    const text = s.content.replace(/\n+$/, ""), about = aboutScript(text), held = heldWith(u), stuck = blocked(name).length;
+    return `<div class="split scr"><div class="body"><header class="lead">${crumb}<h1>${esc(s.title)}</h1><p>${meta(mono(`scripts/${esc(s.name)}`), `<span class="nb">수정 ${time(s.modified)}</span>`)}</p>${isAdmin() && !s.problem ? `<p class="acts"><a class="btn" href="${scriptHref(s.name)}/edit" data-k="script-edit">설정 변경</a></p>` : ""}</header>
         ${s.problem ? note("fail", `사용 불가, 사용 서버 ${u.length}대 배포 불가<span class="adm-why">${esc(polite(s.problem))}</span>`) : ""}
+        ${!s.problem && !s.enabled ? note(stuck ? "fail" : "info", `사용 안 함${stuck ? `, 사용 서버 ${stuck}대 배포 불가` : ""}`) : ""}
+        ${s.unfit.length ? note("fail", `기본값 적용 안 됨: ${s.unfit.map(n => esc(s.params.find(p => p.name === n).label)).join(", ")}. 파일의 허용 값과 다릅니다.`) : ""}
         ${about ? `<p class="about">${esc(about)}</p>` : ""}
         ${s.params.length ? paramTable(s) : ""}
         ${text ? `<section class="sec" aria-labelledby="code-h"><header class="cap"><h2 id="code-h">스크립트 내용</h2>${copyButton("스크립트 내용", s.content, "복사")}</header>${codeBlock(text)}</section>` : ""}</div>
-      <aside aria-label="사용 서버와 파일">${using}<section aria-labelledby="file-h">${cap("file-h", "파일")}${kv([["수정 위치", "허브 서버"], ["적용", "다음 배포부터"], ["실행 권한", mono("root")], ["SHA-256", `<span class="mono" title="${esc(s.sha256)}">${esc(s.sha256.slice(0, 16))}</span>`]])}${held ? `<p class="under">수정 시 승인 대기 중인 <a href="#deployments/${held.id}">배포 #${held.id}</a> 진행 불가</p>` : ""}</section></aside></div>`;
+      <aside aria-label="설정, 사용 서버, 파일">${s.problem ? "" : `<section aria-labelledby="set-h">${cap("set-h", "설정")}${kv([["사용", s.enabled ? "사용" : "사용 안 함"], ["제한 시간", secs(s.setting.run_timeout, a.limits.run_timeout)], ["새 인증서 대기", secs(s.setting.verify_wait, a.limits.verify_wait)], s.setting.rev && ["변경", `${esc(s.setting.by)}, ${time(s.setting.at, "day")}`]])}</section>`}${using}<section aria-labelledby="file-h">${cap("file-h", "파일")}${kv([["수정 위치", "허브 서버"], ["적용", "다음 배포부터"], ["실행 권한", mono("root")], ["SHA-256", `<span class="mono" title="${esc(s.sha256)}">${esc(s.sha256.slice(0, 16))}</span>`]])}${held ? `<p class="under">수정 시 승인 대기 중인 <a href="#deployments/${held.id}">배포 #${held.id}</a> 진행 불가</p>` : ""}</section></aside></div>`;
   },
 });
+
+/* ---------- 배포 스크립트 설정 (관리자만) ----------
+   입력값의 칸 이름은 "p:이름" 이고 보낼 때 defaults 하나로 묶는다. 비운 칸은 정하지 않은 것이다: 파일과 허브의 값을 쓴다. */
+const script = r => data(SCRIPTS)?.rows.find(x => x.name === r.params.name);
+let setAt = null; // 연 양식 { r, rev: 열 때의 설정, draft: 적다 만 것을 되살렸는지 }
+const item = (v, text, on) => `<option value="${esc(v)}"${on ? " selected" : ""}>${esc(text)}</option>`;
+const setField = (name, label, control, help = "") => `<div class="field" data-f="${esc(name)}"><label for="sf-${esc(name)}">${label}</label>${control}<p class="err" id="sf-${esc(name)}-err"></p>${help ? `<p class="help" id="sf-${esc(name)}-help">${help}</p>` : ""}</div>`;
+const setAttrs = (name, help) => `id="sf-${esc(name)}" name="${esc(name)}" aria-describedby="sf-${esc(name)}-err${help ? ` sf-${esc(name)}-help` : ""}" data-input="set-fix"`;
+function defaultField(p, s) {
+  const name = `p:${p.name}`, v = s.setting.defaults[p.name] ?? "", file = p.file_default;
+  if (p.kind === "choice" || p.kind === "secret") {
+    const list = p.kind === "choice" ? p.values : (data(CREDS)?.rows ?? []).filter(c => c.kind === "script").map(c => c.name), help = p.kind === "secret" ? "접속 계정에 등록된 스크립트 암호" : "";
+    return setField(name, esc(p.label), `<select ${setAttrs(name, help)}>${item("", file ? `${file} (파일 기본값)` : "없음")}${v && !list.includes(v) ? item(v, `${v} (${p.kind === "choice" ? "허용 값 아님" : "접속 계정에 없음"})`, true) : ""}${list.filter(x => x !== file || x === v).map(x => item(x, x, x === v)).join("")}</select>`, help);
+  }
+  const help = [p.kind === "path" && `허용 폴더 ${p.dirs.map(d => `<code>${esc(d)}</code>`).join(" ")}${p.ext.length ? `<br>확장자 ${p.ext.map(x => `<code>${esc(x)}</code>`).join(" ")}` : ""}`, file && `비우면 파일 기본값 <code>${esc(file)}</code>`].filter(Boolean).join("<br>");
+  return setField(name, esc(p.label), `<input type="text" ${setAttrs(name, help)} value="${esc(v)}" class="mono" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false">`, help);
+}
+function settingForm(s, L) {
+  const key = `script:${s.name}`, n = blocked(s.name).length, t = s.setting;
+  const num = (name, label, v, base, [lo, hi], help) => setField(name, label, `<span class="sf-num"><input type="number" ${setAttrs(name, help)} min="${lo}" max="${hi}" placeholder="${base}" value="${v ?? ""}"> 초</span>`, help);
+  return `<form id="script-form" class="adm-form" novalidate autocomplete="off" data-keep="${esc(key)}" data-draft="${esc(key)}"><input type="hidden" name="rev" value="${t.rev}">
+    <section class="sec"><h2>사용</h2><div class="field"><label class="check"><input type="checkbox" name="enabled"${s.enabled ? " checked" : ""} aria-describedby="sf-on-help"><span>이 스크립트 사용</span></label><p class="help in" id="sf-on-help">해제하면 서버 설정에서 선택 불가${n ? `, 사용 서버 ${n}대 배포 불가` : ""}</p></div></section>
+    ${s.params.length ? `<section class="sec"><h2>입력값 기본값</h2><p>서버 추가 시 채워지는 값. 저장된 서버는 비워 둔 값에만 적용</p><div class="form">${s.params.map(p => defaultField(p, s)).join("")}</div></section>` : ""}
+    <section class="sec"><h2>시간</h2><div class="form">${num("run_timeout", "제한 시간", t.run_timeout, L.run_timeout, L.run_range, `서버 한 대의 배포, 확인, 복구를 합한 시간. 초과하면 복구 없이 중단. 비우면 ${L.run_timeout}초`)}
+      ${num("verify_wait", "새 인증서 대기", t.verify_wait, L.verify_wait, L.wait_range, `교체 후 새 인증서가 나올 때까지 기다리는 시간. 초과하면 이전 인증서로 복구. 비우면 ${L.verify_wait}초`)}</div></section>
+    <div class="form-err" id="sf-err" role="alert"></div></form>`;
+}
+function settingView(r) {
+  const a = data(SCRIPTS), name = r.params.name, s = script(r), href = scriptHref(name), top = `<header class="lead"><p class="crumb"><a href="#scripts">배포 스크립트</a> / <a href="${href}">${esc(s?.title ?? name)}</a></p><h1>스크립트 설정</h1></header>`;
+  if (!a || data(CREDS) === undefined) return `<div class="scr adm-set">${top}${waiting(a ? CREDS : SCRIPTS)}</div>`;
+  if (!s || s.problem) return gone404(s ? "사용할 수 없는 스크립트" : "스크립트 파일 없음", href, "스크립트 보기");
+  if (setAt?.r !== r) setAt = { r, rev: s.setting.rev };
+  const off = closed(), key = `script-off:${s.name}`, n = blocked(s.name).length, held = heldWith(runsOn(s.name)), link = text => `<button type="button" class="link" data-act="set-reopen" data-k="set-reopen">${text}</button>`;
+  const lost = s.setting.rev !== setAt.rev && !isSending("script-form"), news = lost ? note("fail", `다른 관리자가 설정을 변경했습니다: ${esc(s.setting.by)}, ${time(s.setting.at)}. 이 내용은 저장할 수 없습니다.`, link("현재 설정 불러오기")) : setAt.draft ? note("info", "저장하지 않은 입력 복원됨", link("지우기")) : "";
+  return `<div class="scr adm-set">${top}<div class="sf-news" data-k="news">${news}</div>${settingForm(s, a.limits)}<div class="sf-foot" data-k="foot">${asking(key) ? askBox({ key, token: n, cls: "danger", title: `사용 서버 ${n}대 배포 불가`, yes: "사용 안 함으로 저장", body: `서버마다 다른 스크립트를 선택하거나 배포에서 제외해야 다른 서버도 배포할 수 있습니다.${held ? ` 승인 대기 중인 배포 #${held.id}도 진행할 수 없습니다.` : ""}` })
+    : `<p class="acts"><button type="submit" form="script-form" class="btn main" data-k="save"${off || lost ? ` aria-disabled="true"${off ? ' aria-describedby="sf-off"' : ""}` : ""}>저장</button><a class="btn" href="${href}" data-act="set-cancel" data-k="cancel">취소</a></p><p class="under" id="sf-off">${off ?? "다음에 시작하는 배포부터 적용"}</p>`}</div></div>`;
+}
+view("scripts/:name/edit", {
+  nav: "scripts", roles: ["admin"], title: r => `${script(r)?.title ?? r.params.name} 설정`, needs: () => [SCRIPTS, CREDS], back: () => null, html: settingView,
+  after(root) {
+    const form = $("#script-form", root); if (!form || form.dataset.ready) return;
+    form.dataset.ready = "1"; const kept = startDraft(form); if (!kept) return;
+    fillForm(form, kept); setAt.draft = true; render();
+  },
+});
+const setError = (form, name, text) => { const e = form.elements[name], box = $(`#${CSS.escape(`sf-${name}-err`)}`, form); if (!e || !box) return false; box.textContent = text; e.setAttribute("aria-invalid", "true"); return true; };
+INPUT["set-fix"] = el => { el.removeAttribute("aria-invalid"); el.removeAttribute("aria-errormessage"); const box = $(`#${CSS.escape(`${el.id}-err`)}`); if (box) box.textContent = ""; };
+// 사람이 고친 칸은 다시 그려도 적은 값이 남으므로 양식을 통째로 새로 만든다
+ACT["set-reopen"] = () => { const form = $("#script-form"); dropDraft(form?.dataset.draft); form?.remove(); setAt = null; state.ask = null; render(); $("h1").tabIndex = -1; $("h1").focus(); };
+ACT["set-cancel"] = (el, e) => { e.preventDefault(); dropDraft($("#script-form")?.dataset.draft); setAt = null; go(el.getAttribute("href")); };
+async function saveSetting(form) {
+  const s = script(state.route), f = form.elements, all = [...new FormData(form)].map(([k, v]) => [k, v.trim()]), values = all.filter(([k, v]) => k.startsWith("p:") && v);
+  formError(form, ""); for (const e of form.querySelectorAll(".err")) e.textContent = "";
+  const fail = (name, text) => { formError(form, "저장 안 됨. 표시된 항목을 고치세요", name); setError(form, name, text); };
+  for (const n of ["run_timeout", "verify_wait"]) if (f[n].validity.badInput) return fail(n, "숫자로 입력하세요"); // 브라우저는 숫자가 아닌 글을 빈 칸으로 보낸다
+  const semi = values.find(([, v]) => v.includes(";")); if (semi) return fail(semi[0], "; 은 사용할 수 없습니다"); // 허브가 값을 나누는 글자다
+  const fields = [...all.filter(([k]) => !k.startsWith("p:")), ["defaults", values.map(([k, v]) => `${k.slice(2)}=${v}`).join(";")]];
+  await submit(form, `/scripts/${encodeURIComponent(s.name)}/settings`, fields, { done(out, here) {
+    toast(/바뀐 것이 없/.test(spoken(out)) ? "변경 사항 없음" : `${s.title} 설정 저장됨`, { kind: "ok" });
+    if (here) { setAt = null; scrollTo(0, 0); go(scriptHref(s.name), { replace: true }); }
+  } });
+  // 허브의 까닭은 "항목: 까닭" 꼴이다. 그 항목의 칸 밑으로 옮긴다
+  const text = form.isConnected ? $(".form-err", form).textContent.trim() : "", [head, ...why] = text.split(": "), name = { "제한 시간": "run_timeout", "새 인증서 대기": "verify_wait" }[head] ?? s.params.filter(p => p.label === head).map(p => `p:${p.name}`)[0];
+  if (name && why.length) fail(name, why.join(": "));
+}
+SUBMIT["script-form"] = form => {
+  const s = script(state.route), n = blocked(s.name).length;
+  if (!s.enabled || form.elements.enabled.checked || !n) return saveSetting(form);
+  setTimeout(() => { state.ask = { key: `script-off:${s.name}`, token: String(n), at: performance.now() }; render(); $('[data-k="ask-no"]')?.focus(); $(".sf-foot")?.scrollIntoView({ block: "nearest" }); });
+};
+DO["script-off"] = () => { const form = $("#script-form"); if (!form) return; state.ask = null; render(); return saveSetting(form); };

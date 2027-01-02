@@ -148,6 +148,23 @@ class DeploymentScript(Base):
     name: Mapped[str] = mapped_column(String(64))
     sha256: Mapped[str] = mapped_column(String(64))
     content: Mapped[str] = mapped_column(Text)
+    # 그때의 설정 (script_settings.pinned_text). 도는 사이 관리자가 바꿔도 이 배포는 이것을 쓴다
+    settings_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ScriptSetting(Base):
+    """관리자가 배포 스크립트마다 정한 것 (scripts.Setting). 파일 내용은 DB 가 아니라 허브 서버의 폴더에 있다."""
+
+    __tablename__ = "script_setting"
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)  # 파일 이름
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    defaults_json: Mapped[str] = mapped_column(Text, default="{}")
+    # 초. NULL 이면 허브의 값(CERTHUB_RUN_TIMEOUT, scripts.VERIFY_WAIT)
+    run_timeout: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    verify_wait: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rev: Mapped[int] = mapped_column(Integer, default=0)
+    updated_by: Mapped[str] = mapped_column(String(64), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Alert(Base):

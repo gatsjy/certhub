@@ -33,6 +33,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import auth, console, crypto, db, deployer, keycheck, lifecycle, listing, logsafe, logsetup, monitor, status
+from . import script_settings
 from . import targets as target_rules
 from .bodylimit import BODY_LIMIT_PATTERNS, BODY_LIMITS, FORM_BODY_LIMIT, BodyLimitMiddleware, size_text
 from .certs import MAX_UPLOAD_BYTES, CertError, cert_names, names_cover, parse_upload
@@ -374,6 +375,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _refuse(str(exc))
     except OSError as exc:
         _refuse(f"배포 임시 폴더({settings.runtime_dir})를 만들 수 없다: {exc}")
+    script_settings.reload()
     deployer.reset_lifecycle()
     deployer.recover_interrupted()
     deployer.clean_runtime(settings.runtime_dir)
@@ -1360,6 +1362,11 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 - 라우트 목록
             )
             if cred is not None and cred.kind == "script":
                 in_use = listing.script_use(sess, policy)[1][cred.name]
+                where = target_rules.secret_default_in(cred.name, policy)
+                if where and not in_use:
+                    raise target_rules.TargetError(
+                        f"배포 스크립트 {', '.join(where)} 의 기본값이라 삭제할 수 없다. 그 스크립트의 설정을 먼저 바꿀 것"
+                    )
             if not in_use and cred is not None:
                 db.audit(sess, username, "credential.delete", cred.name)
                 sess.delete(cred)
@@ -1380,6 +1387,36 @@ def _register_routes(app: FastAPI) -> None:  # noqa: C901 - 라우트 목록
         if in_use:
             _flash(request, "error", f"대상 {in_use}대가 사용 중이라 삭제할 수 없다.")
         return _redirect("/credentials")
+
+    # ----- 배포 스크립트의 설정 (관리자 전용. 파일 내용을 바꾸는 경로는 없다) -----
+
+    def _store_script_setting(name: str, fields: dict, username: str) -> list[str]:
+        """검사해 저장하고 바뀐 항목을 돌려준다 (스레드에서 실행). 틀리면 TargetError, 그사이 바뀌었으면 SettingConflict."""
+        script = policy.script(name)
+        if script is None:
+            raise HTTPException(404)
+        setting = target_rules.clean_setting(script, fields, settings.run_timeout)
+        names = {setting.defaults[p.name]: p.label for p in script.params if p.kind == "secret" and p.name in setting.defaults}
+        with db.session_scope() as sess:
+            known = set(sess.scalars(select(Credential.name).where(Credential.kind == "script", Credential.name.in_(names))))
+        for secret, label in names.items():
+            if secret not in known:
+                raise target_rules.TargetError(f"{label}: 접속 계정에 없는 스크립트 암호다 ({target_rules._shown(secret)})")
+        seen = str(fields.get("rev") or "0")
+        return script_settings.save(script, setting, seen=int(seen) if seen.isdecimal() else -1, by=username)
+
+    @app.post("/scripts/{name}/settings")
+    async def script_setting_save(name: str, request: Request, user: dict = Depends(ADMIN)):
+        form = await request.form()
+        fields = {k: v for k, v in form.items() if isinstance(v, str)}
+        try:
+            async with _loop_lock("write"):
+                changed = await run_in_threadpool(_store_script_setting, name, fields, user["username"])
+        except (target_rules.TargetError, script_settings.SettingConflict) as exc:
+            _flash(request, "error", str(exc))
+        else:
+            _flash(request, "info", f"{name} 의 설정을 저장했다." if changed else f"{name} 의 설정에서 바뀐 것이 없다.")
+        return _redirect("/#scripts")
 
     # ----- 감사 기록 -----
 

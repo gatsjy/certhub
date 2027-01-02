@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 import yaml
-from sqlalchemy import select
+from sqlalchemy import select, text
 
-from app import db, deployer, scripts
+from app import cli, db, deployer, script_settings, scripts
 from app import targets as target_rules
 from app.config import load_settings
-from app.models import Credential, Deployment, DeploymentScript, Target
+from app.models import AuditLog, Credential, Deployment, DeploymentScript, ScriptSetting, Target
 from test_console_api import JSON, send, upload
 from test_units import _UnsafeLoader
 
@@ -48,7 +48,7 @@ def folder(tmp_path):
 
 @pytest.fixture()
 def settings(settings, folder):
-    return dataclasses.replace(settings, scripts_dir=folder)
+    return dataclasses.replace(settings, scripts_dir=folder, run_timeout=600)  # 운영의 기본 제한 시간
 
 
 def add_secret(admin, name="store-pass", secret=SECRET):
@@ -58,6 +58,17 @@ def add_secret(admin, name="store-pass", secret=SECRET):
 def save(session, name="app.example.internal", **extra):
     fields = {"name": name, "type": "script", "script": "store.sh", "script_params": VALUES, "enabled": "on", **extra}
     return send(session, "/targets/new", fields).json()
+
+
+def configure(session, name="store.sh", rev=None, **fields):
+    """관리자가 스크립트 하나의 설정을 저장한다. rev 를 주지 않으면 지금 것을 보고 저장하는 것이다."""
+    if rev is None:
+        rev = next(r["setting"]["rev"] for r in session.client.get("/api/scripts").json()["rows"] if r["name"] == name)
+    return send(session, f"/scripts/{name}/settings", {"enabled": "on", "rev": str(rev), **fields}).json()
+
+
+def script_row(session, name="store.sh") -> dict:
+    return next(r for r in session.client.get("/api/scripts").json()["rows"] if r["name"] == name)
 
 
 def wait_status(dep_id: int, *wanted: str) -> str:
@@ -308,7 +319,8 @@ def test_api_reports_a_script_that_a_target_uses_but_is_gone(make_session, folde
     assert add_secret(admin)["ok"] and save(admin)["ok"]
     assert admin.client.get("/api/scripts").json()["rows"][0]["used"] == 1
     (folder / "store.sh").unlink()
-    assert admin.client.get("/api/scripts").json() == {"rows": [], "problem": None, "missing": ["store.sh"]}
+    reply = admin.client.get("/api/scripts").json()
+    assert (reply["rows"], reply["problem"], reply["missing"]) == ([], None, ["store.sh"])
     [target] = admin.client.get("/api/state").json()["targets"]
     assert target["problems"]
 
@@ -317,7 +329,10 @@ def test_there_is_no_way_to_write_a_script(make_session, folder):
     admin = make_session("admin")
     for method in ("POST", "PUT", "PATCH", "DELETE"):
         assert admin.client.request(method, "/api/scripts", headers=JSON).status_code == 405
-    assert not any("script" in r.path for r in admin.client.app.routes if r.path != "/api/scripts")
+    # 화면에서 바꿀 수 있는 것은 설정뿐이다. 설정을 저장해도 파일은 그대로다
+    assert {r.path for r in admin.client.app.routes if "script" in r.path} == {"/api/scripts", "/scripts/{name}/settings"}
+    assert configure(admin, enabled="", run_timeout="900", content="echo deploy rollback", title="x")["ok"]
+    assert (folder / "store.sh").read_text("utf-8") == SCRIPT and [f.name for f in folder.iterdir()] == ["store.sh"]
 
 
 def test_target_needs_an_existing_script_secret(make_session):
@@ -566,3 +581,260 @@ def test_lost_connection_uses_the_real_task_names():
 def test_forced_stop_note_names_the_script(ready):
     note = deployer._killed_note({"type": "script", "params": {"script": "store.sh"}})
     assert "store.sh" in note and "certhub-" in note
+
+
+# ---------- 스크립트마다 정하는 설정 ----------
+
+def test_settings_are_saved_per_script(make_session, folder):
+    (folder / "other.sh").write_text(SCRIPT, encoding="utf-8")
+    admin = make_session("admin")
+    assert add_secret(admin)["ok"]
+    assert configure(admin, run_timeout="900", verify_wait="300", defaults="UNIT=tomcat9;PASS=store-pass;NOTE=")["ok"]
+    row = script_row(admin)
+    assert row["enabled"] and row["unfit"] == []
+    assert row["setting"] | {"at": ""} == {
+        "defaults": {"UNIT": "tomcat9", "PASS": "store-pass"}, "run_timeout": 900, "verify_wait": 300, "rev": 1,
+        "by": "admin", "at": "",
+    }
+    assert {p["name"]: (p["default"], p["file_default"]) for p in row["params"]} == {
+        "STORE": ("", ""), "PASS": ("store-pass", ""), "UNIT": ("tomcat9", "tomcat"), "NOTE": ("", ""),
+    }
+    other = script_row(admin, "other.sh")
+    assert other["setting"]["rev"] == 0 and other["setting"]["run_timeout"] is None
+    assert next(p for p in other["params"] if p["name"] == "UNIT")["default"] == "tomcat"
+
+
+@pytest.mark.parametrize("role, status", [("operator", 403), ("viewer", 403), (None, 401)])
+def test_only_admin_changes_settings(make_session, role, status):
+    other = make_session(role) if role else make_session(None)
+    resp = other.client.post("/scripts/store.sh/settings", data={"enabled": "", "rev": "0"}, headers=JSON)
+    assert resp.status_code == status
+    assert make_session("admin").client.get("/api/scripts").json()["rows"][0]["enabled"]
+
+
+def test_settings_need_the_form_token(make_session):
+    admin = make_session("admin")
+    assert send(admin, "/scripts/store.sh/settings", {"rev": "0"}, csrf="wrong").status_code == 403
+    assert script_row(admin)["setting"]["rev"] == 0
+
+
+@pytest.mark.parametrize("fields, word", [
+    ({"run_timeout": "59"}, "제한 시간"),
+    ({"run_timeout": "7201"}, "제한 시간"),
+    ({"run_timeout": "열"}, "제한 시간"),
+    ({"verify_wait": "9"}, "새 인증서 대기"),
+    ({"verify_wait": "1801"}, "새 인증서 대기"),
+    ({"run_timeout": "200"}, "240초"),                          # 기본 대기 120초 + 여유 120초
+    ({"run_timeout": "600", "verify_wait": "500"}, "620초"),
+    ({"verify_wait": "1000"}, "1120초"),                        # 허브의 제한 시간(600초)으로는 모자란다
+    ({"defaults": "UNIT=sshd"}, "서비스"),
+    ({"defaults": "STORE=/etc/shadow.p12"}, "키스토어 파일"),
+    ({"defaults": "STORE=/etc/tomcat/../a.p12"}, "키스토어 파일"),
+    ({"defaults": "NOTE=-rf"}, "메모"),
+    ({"defaults": "NOTE={{ 7 }}"}, "메모"),
+    ({"defaults": "LD_PRELOAD=x"}, "LD_PRELOAD"),
+    ({"defaults": "PASS=none"}, "키스토어 암호"),               # 접속 계정에 없는 이름
+])
+def test_wrong_settings_are_refused(make_session, settings, fields, word):
+    assert settings.run_timeout == 600
+    admin = make_session("admin")
+    reply = configure(admin, **fields)
+    assert not reply["ok"] and word in reply["messages"][0][1]
+    assert script_row(admin)["setting"]["rev"] == 0
+
+
+def test_login_password_is_not_a_default(make_session):
+    admin = make_session("admin")
+    assert send(admin, "/credentials/new", {"name": "linux", "kind": "ssh", "username": "certdeploy", "secret": "x"}).json()["ok"]
+    assert not configure(admin, defaults="PASS=linux")["ok"]
+
+
+@pytest.mark.parametrize("name", ["none.sh", "..%2Fstore.sh", "store", ".hidden.sh"])
+def test_settings_of_a_missing_script(make_session, name):
+    assert send(make_session("admin"), f"/scripts/{name}/settings", {"enabled": "on", "rev": "0"}).status_code == 404
+
+
+def test_broken_script_has_no_settings(make_session, folder):
+    (folder / "store.sh").write_text("echo\n", encoding="utf-8")
+    assert not configure(make_session("admin"), run_timeout="900")["ok"]
+
+
+def test_settings_changed_by_someone_else_are_not_overwritten(make_session):
+    admin = make_session("admin")
+    assert configure(admin, rev=0, run_timeout="900")["ok"]
+    late = configure(admin, rev=0, run_timeout="1200")
+    assert not late["ok"] and "다른 관리자" in late["messages"][0][1]
+    assert script_row(admin)["setting"]["run_timeout"] == 900
+    assert not configure(admin, rev="x", run_timeout="1200")["ok"]
+
+
+def test_settings_audit(make_session):
+    admin = make_session("admin")
+    assert configure(admin, enabled="", run_timeout="900", defaults="UNIT=tomcat9")["ok"]
+    assert "바뀐 것이 없다" in configure(admin, enabled="", run_timeout="900", defaults="UNIT=tomcat9")["messages"][0][1]
+    assert configure(admin, verify_wait="60")["ok"]
+    with db.session_scope() as sess:
+        said = sess.scalars(select(AuditLog.detail).where(AuditLog.action == "script.update").order_by(AuditLog.id)).all()
+    assert said == [
+        "store.sh: 사용 안 함, 제한 시간 기본 → 900초, 서비스 기본값 없음 → tomcat9",
+        "store.sh: 사용, 제한 시간 900초 → 기본, 새 인증서 대기 기본 → 60초, 서비스 기본값 tomcat9 → 없음",
+    ]
+
+
+def test_defaults_fill_new_targets_only(make_session):
+    """정한 기본값은 비운 칸을 채운다. 이미 저장한 대상의 값은 바뀌지 않는다."""
+    admin = make_session("admin")
+    assert add_secret(admin)["ok"] and save(admin, "a.example.internal")["ok"]
+    assert not save(admin, "b.example.internal", script_params="")["ok"]
+    assert configure(admin, defaults="UNIT=tomcat9;PASS=store-pass;STORE=/etc/tomcat/all.p12")["ok"]
+    assert save(admin, "b.example.internal", script_params="")["ok"]
+    with db.session_scope() as sess:
+        values = {t.name[0]: t.params["values"] for t in sess.scalars(select(Target))}
+    assert values == {
+        "a": {"STORE": "/etc/tomcat/site.p12", "PASS": "store-pass", "UNIT": "tomcat", "NOTE": ""},
+        "b": {"STORE": "/etc/tomcat/all.p12", "PASS": "store-pass", "UNIT": "tomcat9", "NOTE": ""},
+    }
+
+
+def test_default_that_no_longer_fits_the_file_is_not_used(make_session, folder):
+    admin = make_session("admin")
+    assert configure(admin, defaults="UNIT=tomcat9")["ok"]
+    (folder / "store.sh").write_text(SCRIPT.replace("values=tomcat,tomcat9", "values=tomcat"), encoding="utf-8")
+    row = script_row(admin)
+    assert row["problem"] is None and row["unfit"] == ["UNIT"]
+    assert next(p for p in row["params"] if p["name"] == "UNIT")["default"] == "tomcat"
+
+
+def test_secret_used_as_a_default_is_not_deleted(make_session, folder):
+    admin = make_session("admin")
+    assert add_secret(admin)["ok"] and configure(admin, defaults="PASS=store-pass")["ok"]
+    [row] = admin.client.get("/api/credentials").json()["rows"]
+    assert row["default_in"] == ["store.sh"] and row["used"] == 0
+    refused = send(admin, f"/credentials/{row['id']}/delete", {"name": "store-pass"}).json()
+    assert not refused["ok"] and "store.sh" in refused["messages"][0][1]
+    (folder / "store.sh").rename(folder / "gone.txt")  # 머리말을 읽을 수 없어도 지우지 않는다
+    assert not send(admin, f"/credentials/{row['id']}/delete", {"name": "store-pass"}).json()["ok"]
+    (folder / "gone.txt").rename(folder / "store.sh")
+    assert configure(admin)["ok"]
+    assert send(admin, f"/credentials/{row['id']}/delete", {"name": "store-pass"}).json()["ok"]
+
+
+def test_settings_survive_a_restart(make_session, settings):
+    assert configure(make_session("admin"), enabled="", verify_wait="60")["ok"]
+    script_settings._known = None
+    [(name, kept)] = script_settings.current().items()
+    assert name == "store.sh" and not kept.enabled and kept.verify_wait == 60
+    db.init(settings.db_url)  # 다시 연 DB 에서도 읽는다
+    assert script_settings.current()["store.sh"].verify_wait == 60
+
+
+def test_damaged_settings_fall_back_to_the_file(make_session):
+    admin = make_session("admin")
+    assert configure(admin, defaults="UNIT=tomcat9", run_timeout="900")["ok"]
+    for text in ("{", "[]", '{"UNIT": 7}', '{"UNIT": "{{ x }}"}'):
+        with db.session_scope() as sess:
+            sess.get(ScriptSetting, "store.sh").defaults_json = text
+        script_settings.reload()
+        assert next(p for p in script_row(admin)["params"] if p["name"] == "UNIT")["default"] == "tomcat"
+
+
+# ----- 사용 안 함 -----
+
+def test_script_turned_off_cannot_be_chosen_or_deployed(ready):
+    assert configure(ready, enabled="")["ok"]
+    assert not save(ready, "c.example.internal", stage="2")["ok"]
+    targets = ready.client.get("/api/state").json()["targets"]
+    assert all("사용하지 않도록" in t["problems"][0] for t in targets)
+    assert not start(ready)["ok"]
+    with db.session_scope() as sess:
+        assert sess.scalar(select(Deployment)) is None
+    assert "(사용 안 함)" in ready.client.get("/targets/new").text
+    assert configure(ready)["ok"] and start(ready)["ok"]
+    assert wait_status(1, "success", "failed") == "success"
+
+
+def test_script_turned_off_stops_the_next_stage(ready):
+    assert start(ready, approval=True)["ok"]
+    wait_status(1, "held")
+    assert configure(ready, enabled="")["ok"]
+    assert not press_continue(ready)["ok"]
+    assert configure(ready)["ok"] and press_continue(ready)["ok"]
+    assert wait_status(1, "success", "failed") == "success"
+
+
+def test_check_targets_command_sees_a_script_turned_off(ready, settings, capsys):
+    assert cli._check_targets(settings) == 0
+    assert configure(ready, enabled="")["ok"]
+    assert cli._check_targets(settings) == 1 and "사용하지 않도록" in capsys.readouterr().out
+    with db.session_scope() as sess:  # 이 표가 없는 옛 DB 에서도 돈다
+        sess.execute(text("DROP TABLE script_setting"))
+    assert cli._check_targets(settings) == 0
+
+
+# ----- 배포 -----
+
+def test_deployment_uses_the_settings_it_started_with(ready, monkeypatch):
+    seen = []
+
+    def run(snap):
+        seen.append((snap["script"]["run_timeout"], snap["script"]["verify_wait"]))
+        assert configure(ready, run_timeout="1200", enabled="")["ok"]
+        return True, "ok"
+
+    assert configure(ready, run_timeout="900", verify_wait="300")["ok"]
+    monkeypatch.setattr(deployer, "_run_simulated", run)
+    assert start(ready)["ok"]
+    assert wait_status(1, "success", "failed") == "success"
+    assert seen == [(900, 300), (900, 300)]
+    assert all("제한 시간 900초, 새 인증서 대기 300초" in log for _, log in result_logs(1))
+
+
+def test_held_deployment_is_refused_when_a_default_changes_what_is_sent(ready):
+    with db.session_scope() as sess:  # 비워 둔 값: 배포할 때 기본값으로 채운다
+        target = sess.get(Target, 2)
+        target.params_json = json.dumps({"script": "store.sh", "values": {"STORE": "/etc/tomcat/site.p12", "PASS": "store-pass"}})
+    assert start(ready, approval=True)["ok"]
+    wait_status(1, "held")
+    assert configure(ready, defaults="UNIT=tomcat9")["ok"]
+    refused = press_continue(ready)
+    assert not refused["ok"] and "기본값" in refused["messages"][0][1]
+    assert configure(ready, defaults="STORE=/etc/tomcat/other.p12")["ok"]  # 남은 대상이 비워 두지 않은 값이다
+    assert press_continue(ready)["ok"]
+    assert wait_status(1, "success", "failed") == "success"
+
+
+def test_deployment_started_before_settings_existed_goes_on(ready):
+    assert start(ready, approval=True)["ok"]
+    wait_status(1, "held")
+    with db.session_scope() as sess:
+        sess.scalar(select(DeploymentScript)).settings_json = None
+    assert press_continue(ready)["ok"]
+    assert wait_status(1, "success", "failed") == "success"
+
+
+@pytest.mark.parametrize("limit, wait, used, retries", [(None, None, 600, None), (900, 301, 900, 101)])
+def test_time_limits_reach_ansible(ready, settings, monkeypatch, limit, wait, used, retries):
+    seen = {}
+
+    class Slow(FakeProc):
+        def communicate(self, timeout=None):
+            seen["timeout"] = timeout
+            raise subprocess.TimeoutExpired("ansible-playbook", timeout)
+
+    monkeypatch.setattr(deployer.subprocess, "Popen", lambda cmd, **kw: Slow(seen, cmd, **kw))
+    monkeypatch.setattr(deployer, "_kill_playbook", lambda proc: None)
+    monkeypatch.setattr(deployer, "_output_after_kill", lambda proc: (b"", b""))
+    run = {"name": "store.sh", "content": SCRIPT, "values": {}, "secrets": {}, "run_timeout": limit, "verify_wait": wait}
+    snap = {"name": "a.example.internal", "host": "a", "port": 443, "type": "script", "params": {"script": "store.sh"}, "script": run}
+    settings.runtime_dir.mkdir(exist_ok=True)
+    ok, log = deployer._run_ansible(settings, snap, None, Path("f"), Path("k"), settings.runtime_dir)
+    assert not ok and seen["timeout"] == used and f"제한 시간({used}초) 초과" in log
+    _, host = yaml.load(seen["inventory"], _UnsafeLoader)["all"]["children"]["script"]["hosts"]["a.example.internal"]
+    assert host.get("script_verify_retries") == retries
+
+
+def test_wait_shown_on_the_screen_is_what_the_role_uses():
+    role = (SHIPPED.parent / "poc" / "roles" / "cert_script" / "tasks" / "main.yml").read_text(encoding="utf-8")
+    assert f"script_verify_retries | default({scripts.VERIFY_WAIT // scripts.RETRY_DELAY})" in role
+    check = (SHIPPED.parent / "poc" / "tasks" / "verify_served_cert.yml").read_text(encoding="utf-8")
+    assert f"delay: {scripts.RETRY_DELAY}\n" in check

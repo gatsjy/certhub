@@ -30,6 +30,7 @@ _ADDED_COLUMNS = (
     ("deployment", "stage_approval", "BOOLEAN NOT NULL DEFAULT FALSE"),
     ("deployment", "held_at", "TIMESTAMP"),
     ("deployment", "scope", "VARCHAR(16)"),
+    ("deployment_script", "settings_json", "TEXT"),
 )
 
 

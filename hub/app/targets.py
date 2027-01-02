@@ -24,12 +24,13 @@ import io
 import json
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Iterator, Mapping
 
-from . import scripts
+from . import script_settings, scripts
 
 TYPES = ("nginx", "apache", "iis", "script")
 LINUX_TYPES = ("nginx", "apache")
@@ -158,6 +159,7 @@ class Policy:
 
     cert_dirs 의 폴더는 '/' 로 끝난다. '/' 하나는 폴더 제한이 없다는 뜻이다 (시스템 파일·폴더는 그래도 안 된다).
     scripts_dir 의 스크립트는 물을 때마다 새로 읽는다. pinned 가 있으면 폴더 대신 그것만 쓴다 (돌고 있는 배포).
+    settings_of 는 관리자가 스크립트마다 정한 것을 주는 함수다 (script_settings.current). 없으면 파일 그대로다.
     """
 
     test_cmds: Mapping[str, tuple[str, ...]]
@@ -165,14 +167,20 @@ class Policy:
     cert_dirs: tuple[str, ...]
     scripts_dir: Path | None = None
     pinned: Mapping[str, scripts.Script] | None = None
+    settings_of: Callable[[], Mapping[str, scripts.Setting]] | None = None
 
     def script(self, name) -> scripts.Script | None:
         if self.pinned is not None:
             return self.pinned.get(name)
-        return scripts.read(self.scripts_dir, name, forbidden=_never) if self.scripts_dir else None
+        found = scripts.read(self.scripts_dir, name, forbidden=_never) if self.scripts_dir else None
+        return None if found is None else self._with_settings([found])[0]
 
     def all_scripts(self) -> list[scripts.Script]:
-        return scripts.read_all(self.scripts_dir, forbidden=_never) if self.scripts_dir else []
+        return self._with_settings(scripts.read_all(self.scripts_dir, forbidden=_never)) if self.scripts_dir else []
+
+    def _with_settings(self, found: list[scripts.Script]) -> list[scripts.Script]:
+        known = self.settings_of() if self.settings_of else {}
+        return [_applied(s, known[s.name]) if s.name in known else s for s in found]
 
     def scripts_problem(self) -> str | None:
         """스크립트 폴더를 읽을 수 없는 까닭."""
@@ -227,7 +235,8 @@ def _valid_cmd(cmd: str) -> bool:
 
 
 def build_policy(
-    extra_test_cmds: str = "", extra_services: str = "", extra_cert_dirs: str = "", scripts_dir: Path | None = None
+    extra_test_cmds: str = "", extra_services: str = "", extra_cert_dirs: str = "", scripts_dir: Path | None = None,
+    settings_of: Callable[[], Mapping[str, scripts.Setting]] | None = None,
 ) -> Policy:
     """기본 목록에 .env 항목을 더한다. 틀린 항목이 있으면 변수 이름과 항목을 담은 ValueError.
 
@@ -274,6 +283,7 @@ def build_policy(
         services=MappingProxyType({k: tuple(v) for k, v in services.items()}),
         cert_dirs=tuple(dirs),
         scripts_dir=scripts_dir,
+        settings_of=settings_of,
     )
 
 
@@ -282,7 +292,7 @@ DEFAULT_POLICY = build_policy()
 
 @functools.lru_cache(maxsize=16)
 def _cached_policy(extra_test_cmds: str, extra_services: str, extra_cert_dirs: str, scripts_dir) -> Policy:
-    return build_policy(extra_test_cmds, extra_services, extra_cert_dirs, scripts_dir)
+    return build_policy(extra_test_cmds, extra_services, extra_cert_dirs, scripts_dir, script_settings.current)
 
 
 def policy(settings) -> Policy:
@@ -295,9 +305,15 @@ def policy(settings) -> Policy:
     )
 
 
-def pin(policy: Policy, contents: Mapping[str, str]) -> Policy:
-    """scripts_dir 대신 주어진 내용({파일 이름: 내용})만 쓰는 허용 규칙."""
-    return replace(policy, pinned={n: scripts.parse(n, text, forbidden=_never) for n, text in contents.items()})
+def _applied(script: scripts.Script, setting: scripts.Setting) -> scripts.Script:
+    return scripts.apply(script, setting, forbidden=_never, secret_name=valid_secret_name)
+
+
+def pin(policy: Policy, contents: Mapping[str, tuple[str, scripts.Setting]]) -> Policy:
+    """scripts_dir 대신 주어진 것({파일 이름: (내용, 설정)})만 쓰는 허용 규칙."""
+    return replace(policy, pinned={
+        name: _applied(scripts.parse(name, text, forbidden=_never), setting) for name, (text, setting) in contents.items()
+    })
 
 
 def _shown(value: str) -> str:
@@ -457,6 +473,8 @@ def _usable_script(name, policy: Policy) -> scripts.Script:
         raise TargetError(f"스크립트: {where} ({_shown(str(name))})")
     if script.problem:
         raise TargetError(f"스크립트: {script.name} 을 쓸 수 없다. {script.problem}")
+    if not script.setting.enabled:
+        raise TargetError(f"스크립트: {script.name} 은 관리자가 사용하지 않도록 설정했다")
     return script
 
 
@@ -481,6 +499,39 @@ def _script_value(param: scripts.Param, value) -> str:
         return scripts.check_value(param, value, forbidden=_never, secret_name=valid_secret_name)
     except scripts.ScriptError as exc:
         raise TargetError(str(exc)) from exc
+
+
+def clean_setting(script: scripts.Script, fields: Mapping[str, str], hub_timeout: int) -> scripts.Setting:
+    """화면에서 보낸 스크립트 설정을 검사한다. 틀리면 TargetError ('항목: 까닭').
+
+    fields: enabled("on"), run_timeout, verify_wait (초. 비우면 정하지 않음), defaults('이름=값;이름=값').
+    hub_timeout: 허브의 제한 시간(CERTHUB_RUN_TIMEOUT). 스크립트에 정하지 않았을 때의 값이다.
+    """
+    if script.problem:
+        raise TargetError(f"스크립트: {script.name} 을 쓸 수 없다. {script.problem}")
+
+    def seconds(key: str, label: str, span: tuple[int, int]) -> int | None:
+        text = (fields.get(key) or "").strip()
+        return _int(label, text, 0, *span) if text else None
+
+    limit = seconds("run_timeout", "제한 시간", scripts.RUN_TIMEOUT_RANGE)
+    wait = seconds("verify_wait", "새 인증서 대기", scripts.VERIFY_WAIT_RANGE)
+    least = (wait or scripts.VERIFY_WAIT) + scripts.RUN_ROOM
+    if (limit or wait) and (limit or hub_timeout) < least:
+        # 모자라면 되돌리기 전에 플레이북이 끊긴다
+        raise TargetError(
+            f"제한 시간: 새 인증서 대기({wait or scripts.VERIFY_WAIT}초)보다 {scripts.RUN_ROOM}초 이상 길어야 한다. "
+            f"{least}초 이상으로 할 것"
+        )
+    given = _script_pairs(fields.get("defaults") or "")
+    params = {p.name: p for p in script.params}
+    unknown = [name for name in given if name not in params]
+    if unknown:
+        raise TargetError(f"기본값: {script.name} 에 없는 이름이다 ({_shown(', '.join(unknown))})")
+    return scripts.Setting(
+        enabled=fields.get("enabled") == "on", run_timeout=limit, verify_wait=wait,
+        defaults={name: _script_value(params[name], value) for name, value in given.items() if value},
+    )
 
 
 def valid_secret_name(value: str) -> bool:
@@ -534,6 +585,17 @@ def script_secrets(kind: str, params, policy: Policy) -> set[str]:
     if script is None or script.problem:
         return {str(v) for v in params["values"].values() if v}
     return set(script_values(params, script)[1].values())
+
+
+def secret_default_in(name: str, policy: Policy) -> list[str]:
+    """이 '스크립트 암호'를 기본값으로 정해 둔 스크립트 (파일 이름). 머리말을 읽을 수 없으면 같은 글자를 모두 후보로 본다."""
+    found = []
+    for script_name, setting in sorted((policy.settings_of() if policy.settings_of else {}).items()):
+        script = policy.script(script_name)
+        kinds = None if script is None or script.problem else {p.name: p.kind for p in script.params}
+        if any(v == name and (kinds is None or kinds.get(k) == "secret") for k, v in setting.defaults.items()):
+            found.append(script_name)
+    return found
 
 
 def script_text(params) -> str:

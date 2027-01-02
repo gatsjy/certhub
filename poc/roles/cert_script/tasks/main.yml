@@ -4,6 +4,8 @@
 #   script_bundle   제어 노드의 폴더. script.sh 와 암호 파일(P_이름_FILE)이 들어 있다
 #   script_values   {P_이름: 값}. 스크립트가 환경 변수로 받는다
 #   script_secrets  [P_이름_FILE, ...]. 스크립트가 같은 이름의 환경 변수로 암호 파일의 경로를 받는다
+# 선택 변수:
+#   script_verify_retries  새 인증서가 나올 때까지 3초마다 다시 해 보는 횟수 (허브 화면에서 스크립트마다 정한 시간)
 # 스크립트와의 약속은 scripts/README.md 에 있다: `deploy` 로 부르고, 그것이나 검증이 실패하면 `rollback` 으로 부른다.
 # 암호는 환경 변수로 넘기지 않는다 (제어 노드와 대상의 프로세스 목록에 보인다).
 
@@ -73,11 +75,11 @@
         var: deployed.stdout_lines
       when: deployed.stdout_lines | length > 0
 
-    # 다시 시작하는 서버(Tomcat 따위)는 새 인증서가 나오기까지 오래 걸린다: 2분까지 기다린다
+    # 다시 시작하는 서버(Tomcat 따위)는 새 인증서가 나오기까지 오래 걸린다: 따로 정하지 않으면 2분까지 기다린다
     - name: 제공 인증서 검증
       ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/verify_served_cert.yml"
       vars:
-        verify_retries: 40
+        verify_retries: "{{ script_verify_retries | default(40) }}"
 
   rescue:
     - name: 스크립트 실행 (rollback)
